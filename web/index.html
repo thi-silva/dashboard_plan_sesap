@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel de Demandas – SESAP/RN</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root{
+    --bg:#f3f6fa; --card:#fff; --ink:#1b2a3a; --muted:#6b7a8c; --line:#e3e9f0;
+    --pri:#0b5cad; --pri-2:#0f7bd8; --acc:#13a77a; --warn:#e8a317; --danger:#d64545;
+    --shadow:0 1px 2px rgba(16,40,70,.06),0 4px 14px rgba(16,40,70,.06);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px}
+  header{background:linear-gradient(120deg,#08396b,#0b5cad 60%,#0f7bd8);color:#fff;padding:18px 28px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+  header h1{font-size:20px;margin:0;font-weight:700;letter-spacing:.2px}
+  header .sub{opacity:.85;font-size:12.5px;margin-top:3px}
+  header .spacer{flex:1}
+  .upd{font-size:12px;opacity:.9;text-align:right;line-height:1.5}
+  .btn{border:0;border-radius:8px;padding:9px 16px;font:600 13px Inter,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:.15s}
+  .btn-light{background:#fff;color:var(--pri)}
+  .btn-light:hover{background:#e8f1fb}
+  .btn-ghost{background:transparent;color:var(--pri);border:1px solid var(--line)}
+  .btn-ghost:hover{background:#eef4fb}
+  .btn:disabled{opacity:.6;cursor:wait}
+  .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:none;animation:r .7s linear infinite}
+  .loading .spin{display:inline-block}
+  @keyframes r{to{transform:rotate(360deg)}}
+
+  main{padding:20px 28px 40px;max-width:1600px;margin:0 auto}
+  .filters{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+  .f{display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1}
+  .f label{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+  .f select,.f input{border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:13px Inter,sans-serif;background:#fbfcfe;color:var(--ink);width:100%}
+  .f.date{max-width:150px;min-width:130px}
+  .quick{display:flex;gap:6px;flex-wrap:wrap}
+  .chip-btn{border:1px solid var(--line);background:#fbfcfe;border-radius:20px;padding:5px 11px;font:500 12px Inter;cursor:pointer;color:var(--ink)}
+  .chip-btn.on,.chip-btn:hover{background:var(--pri);color:#fff;border-color:var(--pri)}
+  .active-filters{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0;min-height:4px}
+  .chip{background:#e6f0fb;color:var(--pri);border-radius:20px;padding:4px 6px 4px 12px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px}
+  .chip b{font-weight:700}
+  .chip button{border:0;background:var(--pri);color:#fff;border-radius:50%;width:18px;height:18px;cursor:pointer;font-size:11px;line-height:18px;padding:0}
+
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:16px 0}
+  .kpi{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px;border-left:4px solid var(--pri)}
+  .kpi:nth-child(2){border-color:var(--acc)} .kpi:nth-child(3){border-color:#7b5cd6} .kpi:nth-child(4){border-color:var(--warn)} .kpi:nth-child(5){border-color:var(--danger)} .kpi:nth-child(6){border-color:#1aa3b8}
+  .kpi .l{font-size:11.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+  .kpi .v{font-size:28px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+  .kpi .d{font-size:12px;color:var(--muted);margin-top:2px}
+
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+  .card{background:var(--card);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px;min-width:0}
+  .card h2{font-size:14.5px;margin:0 0 2px;font-weight:700}
+  .card .hint{font-size:11.5px;color:var(--muted);margin-bottom:10px}
+  .card .head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
+  @media(max-width:1100px){.c8,.c7,.c6,.c5,.c4{grid-column:span 12}}
+  .chart-box{position:relative;height:300px}
+  .chart-box.tall{height:420px}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:0;background:#fff;padding:5px 10px;font:500 12px Inter;cursor:pointer;color:var(--muted)}
+  .seg button.on{background:var(--pri);color:#fff}
+
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{text-align:left;background:#f6f9fc;color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.3px;padding:9px 8px;border-bottom:1px solid var(--line);position:sticky;top:0}
+  td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:hover td{background:#fafcff}
+  .table-wrap{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+  .obs{color:var(--muted);max-width:340px}
+  .pager{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px;color:var(--muted)}
+  .tag{display:inline-block;background:#eef3f9;border-radius:5px;padding:1px 7px;margin:1px 2px 1px 0;font-size:11.5px}
+
+  #map{height:520px;border-radius:10px;background:#eaf1f8}
+  .map-layout{display:grid;grid-template-columns:1fr 300px;gap:16px}
+  @media(max-width:1000px){.map-layout{grid-template-columns:1fr}}
+  .banner{background:#fff7e3;border:1px solid #f3d58a;color:#7a5a00;border-radius:8px;padding:9px 12px;font-size:12.5px;margin-bottom:12px}
+  .banner.ok{background:#e7f7f0;border-color:#9fdcc2;color:#0d6b4c}
+  .rank{list-style:none;margin:0;padding:0;font-size:13px}
+  .rank li{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
+  .rank .bar{height:6px;background:var(--pri-2);border-radius:3px}
+  .rank .n{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+  .legend{background:#fff;padding:8px 10px;border-radius:8px;box-shadow:var(--shadow);font-size:11.5px;line-height:18px}
+  .legend i{width:16px;height:12px;display:inline-block;margin-right:6px;vertical-align:middle;border-radius:2px}
+  .leaflet-tooltip{font-family:Inter;font-size:12px}
+  .info-box{background:#f6f9fc;border-radius:8px;padding:12px;margin-bottom:12px;font-size:13px}
+  .info-box .big{font-size:24px;font-weight:700;color:var(--pri)}
+
+  #overlay{position:fixed;inset:0;background:rgba(243,246,250,.85);display:flex;align-items:center;justify-content:center;z-index:2000;flex-direction:column;gap:12px;font-weight:600;color:var(--pri)}
+  #overlay .spin{display:block;width:34px;height:34px;border-width:3px}
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:.3s;z-index:3000}
+  #toast.show{opacity:1}
+  .section-title{font-size:16px;font-weight:700;margin:28px 0 10px;display:flex;align-items:center;gap:8px}
+</style>
+</head>
+<body>
+<div id="overlay"><div class="spin"></div><div id="overlay-msg">Carregando dados da planilha…</div></div>
+<div id="toast"></div>
+
+<header>
+  <div>
+    <h1>Painel de Demandas Judiciais – SESAP/RN</h1>
+    <div class="sub" id="fonte">Fonte: SESAP – Planilha Principal · aba Geral</div>
+  </div>
+  <div class="spacer"></div>
+  <div class="upd">Última atualização<br><b id="upd-time">—</b></div>
+  <button class="btn btn-light" id="btn-refresh" onclick="carregarDados(true)"><span class="spin"></span>⟳ Atualizar dados</button>
+</header>
+
+<main>
+  <!-- FILTROS -->
+  <section class="filters">
+    <div class="f"><label>Setor (Destinatário)</label><select id="f-setor"></select></div>
+    <div class="f"><label>Tipo de processo (Objeto)</label><select id="f-tipo"></select></div>
+    <div class="f"><label>Réu</label><select id="f-reu"></select></div>
+    <div class="f"><label>Origem</label><select id="f-origem"></select></div>
+    <div class="f"><label>Responsável</label><select id="f-resp"></select></div>
+    <div class="f date"><label>Autuação de</label><input type="date" id="f-ini"></div>
+    <div class="f date"><label>até</label><input type="date" id="f-fim"></div>
+    <div class="f" style="flex:1.4"><label>Buscar (nº processo, SEI, observações…)</label><input id="f-busca" placeholder="Digite para buscar…"></div>
+    <div class="f" style="flex:0 0 auto;min-width:0">
+      <label>Período rápido</label>
+      <div class="quick">
+        <button class="chip-btn" data-q="30">30 dias</button>
+        <button class="chip-btn" data-q="90">90 dias</button>
+        <button class="chip-btn" data-q="ano">Ano atual</button>
+        <button class="chip-btn on" data-q="tudo">Tudo</button>
+      </div>
+    </div>
+    <button class="btn btn-ghost" onclick="limparFiltros()">Limpar filtros</button>
+  </section>
+  <div class="active-filters" id="chips"></div>
+
+  <!-- KPIs -->
+  <section class="kpis">
+    <div class="kpi"><div class="l">Registros exibidos</div><div class="v" id="k-filtrados">—</div><div class="d" id="k-filtrados-d"></div></div>
+    <div class="kpi"><div class="l">Total na planilha</div><div class="v" id="k-total">—</div><div class="d">registros na aba Geral</div></div>
+    <div class="kpi"><div class="l">Setores demandados</div><div class="v" id="k-setores">—</div><div class="d" id="k-setores-d"></div></div>
+    <div class="kpi"><div class="l">Tipos de processo</div><div class="v" id="k-tipos">—</div><div class="d" id="k-tipos-d"></div></div>
+    <div class="kpi"><div class="l">Últimos 30 dias</div><div class="v" id="k-30">—</div><div class="d" id="k-30-d"></div></div>
+    <div class="kpi"><div class="l">Média mensal</div><div class="v" id="k-media">—</div><div class="d" id="k-media-d">autuações por mês</div></div>
+  </section>
+
+  <section class="grid">
+    <div class="card c12">
+      <div class="head"><div><h2>Evolução mensal de autuações na CDJ</h2><div class="hint" id="mensal-hint">Quantidade de processos por mês de autuação (respeita os filtros)</div></div></div>
+      <div class="chart-box"><canvas id="ch-mensal"></canvas></div>
+    </div>
+
+    <div class="card c6">
+      <h2>Processos por setor</h2><div class="hint">Clique em uma barra para filtrar · processos com vários setores contam para cada um</div>
+      <div class="chart-box tall"><canvas id="ch-setor"></canvas></div>
+    </div>
+    <div class="card c6">
+      <div class="head">
+        <div><h2>Tipos de processo mais demandados</h2><div class="hint">Clique em uma barra para filtrar</div></div>
+        <div class="seg" id="seg-tipo"><button class="on" data-m="det">Detalhado</button><button data-m="agr">Agrupado</button></div>
+      </div>
+      <div class="chart-box tall"><canvas id="ch-tipo"></canvas></div>
+    </div>
+
+    <div class="card c4">
+      <h2>Origem da demanda</h2><div class="hint">Canal de entrada do processo</div>
+      <div class="chart-box"><canvas id="ch-origem"></canvas></div>
+    </div>
+    <div class="card c4">
+      <h2>Polo passivo (Réu)</h2><div class="hint">Combinação de entes demandados</div>
+      <div class="chart-box"><canvas id="ch-reu"></canvas></div>
+    </div>
+    <div class="card c4">
+      <h2>Processos por responsável</h2><div class="hint">Top 12 servidores atribuídos</div>
+      <div class="chart-box"><canvas id="ch-resp"></canvas></div>
+    </div>
+  </section>
+
+  <!-- MAPA -->
+  <div class="section-title">🗺️ Demandas por município – Rio Grande do Norte</div>
+  <section class="card">
+    <div id="map-banner" class="banner">⚠️ <b>Esboço:</b> os valores do mapa são <b>ilustrativos</b>. Quando a planilha tiver uma coluna <b>"Município"</b> (ou a aba <b>"Demandas_Municipios"</b>), o mapa passa a usar os dados reais automaticamente.</div>
+    <div class="map-layout">
+      <div id="map"></div>
+      <div>
+        <div class="info-box" id="mun-info">Passe o mouse ou clique em um município para ver os detalhes.</div>
+        <h2 style="font-size:14px;margin:4px 0 8px">Top 10 municípios</h2>
+        <ul class="rank" id="mun-rank"></ul>
+        <div class="hint" style="margin-top:10px" id="mun-resumo"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TABELA -->
+  <div class="section-title">📋 Registros</div>
+  <section class="card">
+    <div class="head" style="margin-bottom:10px">
+      <div class="hint" id="tbl-info"></div>
+      <button class="btn btn-ghost" onclick="exportarCSV()">⬇ Exportar CSV (filtrado)</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Autuação</th><th>Nº do processo</th><th>Réu</th><th>Objeto</th><th>Setor</th><th>Responsável</th><th>Origem</th><th>Observações</th></tr></thead>
+      <tbody id="tbl-body"></tbody>
+    </table></div>
+    <div class="pager"><span id="pg-info"></span><span><button class="btn btn-ghost" onclick="pagina(-1)">‹ Anterior</button> <button class="btn btn-ghost" onclick="pagina(1)">Próxima ›</button></span></div>
+  </section>
+</main>
+
+<script>
+/* ============================================================
+   CONFIGURAÇÃO
+   ============================================================ */
+const CFG = {
+  API: '/api/dados',           // servido por server.py (lê a planilha com sua conta Google)
+  UF_IBGE: 24,                 // Rio Grande do Norte
+  TOP: 15,
+};
+
+/* ============================================================
+   ESTADO
+   ============================================================ */
+let DB = [];          // registros normalizados
+let META = {};
+let FILTROS = {setor:'', tipo:'', reu:'', origem:'', resp:'', ini:'', fim:'', busca:''};
+let MODO_TIPO = 'det';
+let PAGE = 0; const PAGE_SIZE = 50;
+let FILTRADOS = [];
+const CHARTS = {};
+const PALETA = ['#0b5cad','#13a77a','#e8a317','#7b5cd6','#d64545','#1aa3b8','#f07c2a','#5a8f29','#c2449f','#4a6fa5','#8c6d46','#2e9c9c','#a35dd6','#6b7a8c','#b8a21a'];
+
+/* ============================================================
+   CARGA DE DADOS
+   ============================================================ */
+function carregarDados(manual){
+  const btn = document.getElementById('btn-refresh');
+  btn.disabled = true; btn.classList.add('loading');
+  if (!manual) overlay(true, 'Carregando dados da planilha…');
+  const ok = res => { processar(res); btn.disabled=false; btn.classList.remove('loading'); overlay(false); if(manual) toast('Dados atualizados: ' + fmt(DB.length) + ' registros'); };
+  const fail = err => { btn.disabled=false; btn.classList.remove('loading'); overlay(false); toast('Erro ao carregar: ' + (err && err.message || err)); console.error(err); };
+
+  fetch(CFG.API + '?_=' + Date.now(), {cache:'no-store'})
+    .then(r => r.json().then(j => { if(!r.ok) throw new Error(j.erro || ('HTTP '+r.status)); return j; }))
+    .then(ok)
+    .catch(err => fail(err && err.message === 'Failed to fetch' ? new Error('servidor local não está rodando (execute iniciar.bat)') : err));
+}
+
+/* ============================================================
+   NORMALIZAÇÃO
+   ============================================================ */
+const HOJE_FIM = (() => { const d = new Date(); d.setHours(23,59,59,999); return d; })();
+const norm = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+function parseData(s){
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(s||'').trim());
+  if(!m) return null;
+  const d = new Date(+m[3], +m[2]-1, +m[1]);
+  return (d.getFullYear() >= 2010 && d <= HOJE_FIM) ? d : null;   // datas futuras = provável erro de digitação
+}
+function splitObjeto(s){
+  s = String(s||'').replace(/["“”]/g,'').replace(/\s+/g,' ').trim();
+  if(!s) return [];
+  return s.split(/,\s*(?=\d{1,2}\s*[–-])/).map(x => x.trim().replace(/^(\d{1,2})\s*[–-]\s*/, (_,n)=> n.padStart(2,'0')+' – ')).filter(Boolean);
+}
+const grupoObjeto = o => /^03 –/.test(o) ? '03 – Cirurgias (todas)' : o;
+function splitReu(s){
+  const ordem = ['Estado','Município','União'];
+  const p = String(s||'').split(',').map(x=>x.trim()).filter(Boolean);
+  if(!p.length) return 'Não informado';
+  return p.sort((a,b)=> (ordem.indexOf(a)+99*(ordem.indexOf(a)<0)) - (ordem.indexOf(b)+99*(ordem.indexOf(b)<0))).join(' + ');
+}
+
+function processar(res){
+  META = res;
+  const H = res.header.map(norm);
+  const col = (...nomes) => { for(const n of nomes){ const i = H.findIndex(h => h === norm(n) || h.startsWith(norm(n))); if(i>=0) return i; } return -1; };
+  const C = {
+    data: col('Data'), proc: col('N° DO PROCESSO','Nº DO PROCESSO','N DO PROCESSO'), reu: col('Réu'), sei: col('N° SEI','Nº SEI'),
+    obj: col('Objeto'), dest: col('Destinatário'), resp: col('Atribuído'), obs: col('Observações'),
+    aut: col('Autuação na CDJ','Autuação'), origem: col('Origem'), mun: col('Município','Municipio'),
+  };
+  const g = (r,i) => i>=0 ? String(r[i]==null?'':r[i]).trim() : '';
+  DB = res.rows.map(r => {
+    const objetos = splitObjeto(g(r,C.obj));
+    const setores = g(r,C.dest).split(',').map(x=>x.trim()).filter(Boolean);
+    const rec = {
+      data: g(r,C.data), proc: g(r,C.proc), reuRaw: g(r,C.reu), sei: g(r,C.sei), objRaw: g(r,C.obj),
+      destRaw: g(r,C.dest), resp: g(r,C.resp) || 'Não atribuído', obs: g(r,C.obs), autRaw: g(r,C.aut),
+      origem: g(r,C.origem) || 'Não informado', mun: g(r,C.mun),
+      objetos: objetos.length ? objetos : ['Não informado'],
+      grupos: [...new Set((objetos.length ? objetos : ['Não informado']).map(grupoObjeto))],
+      setores: setores.length ? setores : ['Não informado'],
+      reu: splitReu(g(r,C.reu)),
+    };
+    rec.aut = parseData(rec.autRaw) || parseData(rec.data);
+    rec.busca = norm([rec.proc, rec.sei, rec.obs, rec.objRaw, rec.destRaw, rec.resp, rec.reuRaw, rec.mun].join(' '));
+    return rec;
+  });
+  META.temMunicipio = C.mun >= 0;
+
+  document.getElementById('upd-time').textContent = new Date(res.atualizadoEm).toLocaleString('pt-BR');
+  document.getElementById('fonte').textContent = 'Fonte: ' + (res.planilha||'Planilha') + ' · aba ' + (res.aba||'Geral') + (res.tempoLeituraSeg != null ? ` · leitura em ${String(res.tempoLeituraSeg).replace('.',',')} s` : '');
+  montarSelects();
+  render();
+}
+
+/* ============================================================
+   FILTROS
+   ============================================================ */
+function contar(arr, fn){ const m = new Map(); arr.forEach(r => { const v = fn(r); (Array.isArray(v)?v:[v]).forEach(k => m.set(k,(m.get(k)||0)+1)); }); return [...m.entries()].sort((a,b)=>b[1]-a[1]); }
+function preencher(id, pares, rotulo){
+  const el = document.getElementById(id), atual = el.value;
+  el.innerHTML = '<option value="">Todos</option>' + pares.map(([k,v]) => `<option value="${esc(k)}">${esc(k)} (${fmt(v)})</option>`).join('');
+  el.value = atual;
+}
+function montarSelects(){
+  preencher('f-setor', contar(DB, r=>r.setores));
+  preencher('f-tipo', contar(DB, r => MODO_TIPO==='agr' ? r.grupos : r.objetos));
+  preencher('f-reu', contar(DB, r=>r.reu));
+  preencher('f-origem', contar(DB, r=>r.origem));
+  preencher('f-resp', contar(DB, r=>r.resp));
+  syncSelects();
+}
+function syncSelects(){
+  ['setor','tipo','reu','origem','resp'].forEach(k => {
+    const el = document.getElementById('f-'+k);
+    if (FILTROS[k] && ![...el.options].some(o=>o.value===FILTROS[k])) el.insertAdjacentHTML('beforeend', `<option value="${esc(FILTROS[k])}">${esc(FILTROS[k])}</option>`);
+    el.value = FILTROS[k];
+  });
+  document.getElementById('f-ini').value = FILTROS.ini;
+  document.getElementById('f-fim').value = FILTROS.fim;
+  document.getElementById('f-busca').value = FILTROS.busca;
+}
+function aplicarFiltros(){
+  const ini = FILTROS.ini ? new Date(FILTROS.ini+'T00:00:00') : null;
+  const fim = FILTROS.fim ? new Date(FILTROS.fim+'T23:59:59') : null;
+  const busca = norm(FILTROS.busca);
+  return DB.filter(r =>
+    (!FILTROS.setor || r.setores.includes(FILTROS.setor)) &&
+    (!FILTROS.tipo || r.objetos.includes(FILTROS.tipo) || r.grupos.includes(FILTROS.tipo)) &&
+    (!FILTROS.reu || r.reu === FILTROS.reu) &&
+    (!FILTROS.origem || r.origem === FILTROS.origem) &&
+    (!FILTROS.resp || r.resp === FILTROS.resp) &&
+    (!ini || (r.aut && r.aut >= ini)) && (!fim || (r.aut && r.aut <= fim)) &&
+    (!busca || r.busca.includes(busca))
+  );
+}
+function setFiltro(k, v){ FILTROS[k] = (FILTROS[k] === v) ? '' : v; PAGE = 0; syncSelects(); render(); }
+function limparFiltros(){ Object.keys(FILTROS).forEach(k=>FILTROS[k]=''); marcarQuick('tudo'); PAGE=0; syncSelects(); render(); }
+function marcarQuick(q){ document.querySelectorAll('.quick .chip-btn').forEach(b => b.classList.toggle('on', b.dataset.q===q)); }
+
+const NOMES = {setor:'Setor', tipo:'Tipo', reu:'Réu', origem:'Origem', resp:'Responsável', ini:'De', fim:'Até', busca:'Busca'};
+function renderChips(){
+  document.getElementById('chips').innerHTML = Object.entries(FILTROS).filter(([,v])=>v).map(([k,v]) =>
+    `<span class="chip">${NOMES[k]}: <b>${esc(k==='ini'||k==='fim' ? v.split('-').reverse().join('/') : v)}</b><button onclick="FILTROS['${k}']='';${k==='ini'||k==='fim'?"marcarQuick('');":''}syncSelects();render()">✕</button></span>`).join('');
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+function render(){
+  FILTRADOS = aplicarFiltros();
+  renderChips(); renderKPIs(); renderCharts(); renderMapaDados(); renderTabela();
+}
+
+function renderKPIs(){
+  const F = FILTRADOS, T = DB.length;
+  set('k-filtrados', fmt(F.length));
+  set('k-filtrados-d', T ? ((F.length/T*100).toFixed(1).replace('.',',') + '% do total') : '');
+  set('k-total', fmt(T));
+  const setores = contar(F, r=>r.setores), tipos = contar(F, r=>r.objetos);
+  set('k-setores', fmt(setores.length)); set('k-setores-d', setores[0] ? 'Mais demandado: ' + setores[0][0] : '');
+  set('k-tipos', fmt(tipos.length)); set('k-tipos-d', tipos[0] ? 'Principal: ' + tipos[0][0].replace(/^\d+ – /,'') : '');
+  const hoje = new Date(), d30 = new Date(hoje - 30*864e5), d60 = new Date(hoje - 60*864e5);
+  const u30 = F.filter(r => r.aut && r.aut >= d30 && r.aut <= hoje).length;
+  const p30 = F.filter(r => r.aut && r.aut >= d60 && r.aut < d30).length;
+  set('k-30', fmt(u30));
+  const varp = p30 ? ((u30-p30)/p30*100) : null;
+  document.getElementById('k-30-d').innerHTML = varp===null ? 'sem base de comparação' :
+    `<span style="color:${varp>=0?'var(--danger)':'var(--acc)'}">${varp>=0?'▲':'▼'} ${Math.abs(varp).toFixed(0)}%</span> vs. 30 dias anteriores`;
+  const meses = new Set(F.filter(r=>r.aut).map(r => r.aut.getFullYear()*12 + r.aut.getMonth()));
+  set('k-media', meses.size ? fmt(Math.round(F.filter(r=>r.aut).length / meses.size)) : '—');
+}
+
+function chart(id, cfg){
+  if (CHARTS[id]) { CHARTS[id].data = cfg.data; CHARTS[id].options = cfg.options; CHARTS[id].update(); return; }
+  CHARTS[id] = new Chart(document.getElementById(id), cfg);
+}
+function barH(id, pares, filtroKey, cor){
+  const ativo = FILTROS[filtroKey];
+  chart(id, {type:'bar',
+    data:{labels: pares.map(p=>p[0]), datasets:[{data: pares.map(p=>p[1]), borderRadius:4,
+      backgroundColor: pares.map(p => !ativo || p[0]===ativo ? cor : cor+'55')}]},
+    options:{indexAxis:'y', maintainAspectRatio:false, layout:{padding:{left:6}}, plugins:{legend:{display:false},
+      tooltip:{callbacks:{label: c => ' ' + fmt(c.raw) + ' processos'}}},
+      scales:{x:{grid:{color:'#eef2f6'}, ticks:{precision:0}}, y:{grid:{display:false}, ticks:{autoSkip:false, font:{size:11}, callback(v){ const l=this.getLabelForValue(v); return l.length>30? l.slice(0,29)+'…' : l; }}}},
+      onClick:(e,els,ch) => { if(els.length) setFiltro(filtroKey, ch.data.labels[els[0].index]); },
+      onHover:(e,els) => e.native.target.style.cursor = els.length ? 'pointer' : 'default'}
+  });
+}
+function donut(id, pares, filtroKey){
+  const top = pares.slice(0,7); const resto = pares.slice(7).reduce((s,p)=>s+p[1],0);
+  if (resto) top.push(['Outros', resto]);
+  chart(id, {type:'doughnut',
+    data:{labels: top.map(p=>p[0]), datasets:[{data: top.map(p=>p[1]), backgroundColor: PALETA, borderWidth:2, borderColor:'#fff'}]},
+    options:{maintainAspectRatio:false, cutout:'58%', plugins:{legend:{position:'right', labels:{boxWidth:12, font:{size:11}}},
+      tooltip:{callbacks:{label: c => { const t = c.dataset.data.reduce((a,b)=>a+b,0); return ` ${c.label}: ${fmt(c.raw)} (${(c.raw/t*100).toFixed(1).replace('.',',')}%)`; }}}},
+      onClick:(e,els,ch) => { if(els.length){ const l = ch.data.labels[els[0].index]; if(l!=='Outros') setFiltro(filtroKey, l);} }}
+  });
+}
+function renderCharts(){
+  const F = FILTRADOS;
+  // Mensal
+  const comData = F.filter(r=>r.aut);
+  let labels=[], vals=[];
+  if (comData.length){
+    const ks = comData.map(r => r.aut.getFullYear()*12 + r.aut.getMonth());
+    const m = new Map(); ks.forEach(k => m.set(k,(m.get(k)||0)+1));
+    const pico = Math.max(...m.values()), max = Math.max(...ks);
+    // ignora meses iniciais esparsos (registros antigos isolados) para não achatar o gráfico
+    const limiar = Math.max(2, pico*0.05);
+    let min = Math.min(...[...m.entries()].filter(([,v]) => v >= limiar).map(([k]) => k));
+    if (!isFinite(min)) min = Math.min(...ks);
+    const omitidos = ks.filter(k => k < min).length;
+    set('mensal-hint', 'Quantidade de processos por mês de autuação (respeita os filtros)' + (omitidos ? ` · ${fmt(omitidos)} registros anteriores a ${['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][min%12]}/${Math.floor(min/12)} não exibidos no gráfico` : ''));
+    for(let k=min;k<=max;k++){ labels.push(['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][k%12] + '/' + String(Math.floor(k/12)).slice(2)); vals.push(m.get(k)||0); }
+  }
+  chart('ch-mensal', {type:'bar',
+    data:{labels, datasets:[{type:'line', label:'Tendência (média 3 meses)', data: vals.map((v,i,a)=> i<2? null : Math.round((a[i]+a[i-1]+a[i-2])/3)), borderColor:'#e8a317', borderWidth:2, pointRadius:0, tension:.35},
+                            {label:'Autuações', data: vals, backgroundColor:'#0b5cadcc', borderRadius:4}]},
+    options:{maintainAspectRatio:false, plugins:{legend:{position:'top', align:'end', labels:{boxWidth:12}}}, scales:{x:{grid:{display:false}}, y:{grid:{color:'#eef2f6'}, ticks:{precision:0}}}}
+  });
+  barH('ch-setor', contar(F, r=>r.setores).slice(0, CFG.TOP), 'setor', '#0b5cad');
+  barH('ch-tipo', contar(F, r=> MODO_TIPO==='agr' ? r.grupos : r.objetos).slice(0, CFG.TOP), 'tipo', '#13a77a');
+  donut('ch-origem', contar(F, r=>r.origem), 'origem');
+  donut('ch-reu', contar(F, r=>r.reu), 'reu');
+  barH('ch-resp', contar(F, r=>r.resp).slice(0,12), 'resp', '#7b5cd6');
+}
+
+function renderTabela(){
+  const F = [...FILTRADOS].sort((a,b) => (b.aut||0) - (a.aut||0));
+  const pages = Math.max(1, Math.ceil(F.length / PAGE_SIZE)); PAGE = Math.min(Math.max(0,PAGE), pages-1);
+  const slice = F.slice(PAGE*PAGE_SIZE, (PAGE+1)*PAGE_SIZE);
+  document.getElementById('tbl-body').innerHTML = slice.map(r => `<tr>
+    <td>${esc(r.autRaw||r.data)}</td><td style="white-space:nowrap">${esc(r.proc).replace(/;\s*/g,'<br>')}</td><td>${esc(r.reu)}</td>
+    <td>${r.objetos.map(o=>`<span class="tag">${esc(o)}</span>`).join('')}</td><td>${r.setores.map(o=>`<span class="tag">${esc(o)}</span>`).join('')}</td>
+    <td>${esc(r.resp)}</td><td>${esc(r.origem)}</td><td class="obs">${esc(r.obs)}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">Nenhum registro encontrado com os filtros atuais.</td></tr>';
+  set('pg-info', `Página ${PAGE+1} de ${pages}`);
+  set('tbl-info', `${fmt(F.length)} registros · ordenados pela data de autuação (mais recentes primeiro)`);
+}
+function pagina(d){ PAGE += d; renderTabela(); }
+
+function exportarCSV(){
+  const cols = ['Autuação na CDJ','Data','N° do processo','Réu','N° SEI','Objeto','Destinatário','Atribuído','Origem','Observações'];
+  const q = v => '"' + String(v||'').replace(/"/g,'""') + '"';
+  const linhas = [cols.map(q).join(';')].concat(FILTRADOS.map(r => [r.autRaw,r.data,r.proc,r.reuRaw,r.sei,r.objRaw,r.destRaw,r.resp,r.origem,r.obs].map(q).join(';')));
+  const blob = new Blob(['\ufeff' + linhas.join('\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'demandas_filtradas.csv'; a.click();
+}
+
+/* ============================================================
+   MAPA DO RN
+   ============================================================ */
+let MAPA = null, CAMADA = null, LEGENDA = null, MUN_NOMES = {}, MUN_VALORES = {}, ESCALA = [];
+const CORES = ['#eef5fc','#c9e0f5','#9cc5ea','#66a3da','#3a7fc4','#1c5ea6','#0b3f7a'];
+
+async function initMapa(){
+  MAPA = L.map('map', {zoomSnap:.25, scrollWheelZoom:false, attributionControl:true});
+  MAPA.attributionControl.addAttribution('Malha municipal: IBGE');
+  MAPA.setView([-5.8, -36.6], 7.5);
+  try {
+    const [geo, muns] = await Promise.all([
+      fetch(`https://servicodados.ibge.gov.br/api/v3/malhas/estados/${CFG.UF_IBGE}?formato=application/vnd.geo+json&intrarregiao=municipio&qualidade=intermediaria`).then(r=>r.json()),
+      fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${CFG.UF_IBGE}/municipios`).then(r=>r.json()),
+    ]);
+    muns.forEach(m => MUN_NOMES[String(m.id)] = m.nome);
+    CAMADA = L.geoJSON(geo, {style: estilo, onEachFeature: (f, layer) => {
+      layer.on({
+        mouseover: e => { e.target.setStyle({weight:2.5, color:'#e8a317'}); e.target.bringToFront(); infoMun(f); },
+        mouseout: e => CAMADA.resetStyle(e.target),
+        click: e => { MAPA.fitBounds(e.target.getBounds(), {maxZoom:9}); infoMun(f); },
+      });
+      layer.bindTooltip(() => `<b>${MUN_NOMES[f.properties.codarea]||f.properties.codarea}</b><br>${fmt(MUN_VALORES[f.properties.codarea]||0)} demandas`, {sticky:true});
+    }}).addTo(MAPA);
+    MAPA.fitBounds(CAMADA.getBounds(), {padding:[10,10]});
+    LEGENDA = L.control({position:'bottomright'});
+    LEGENDA.onAdd = () => L.DomUtil.create('div','legend');
+    LEGENDA.addTo(MAPA);
+    renderMapaDados();
+  } catch (e) {
+    console.error(e);
+    document.getElementById('map').innerHTML = '<div style="padding:40px;text-align:center;color:#6b7a8c">Não foi possível carregar a malha municipal do IBGE.</div>';
+  }
+}
+
+/** Define os valores por município conforme a fonte disponível. */
+function renderMapaDados(){
+  if (!CAMADA || !Object.keys(MUN_NOMES).length) return;
+  const porNome = {}; Object.entries(MUN_NOMES).forEach(([id,n]) => porNome[norm(n)] = id);
+  MUN_VALORES = {};
+  const banner = document.getElementById('map-banner');
+  if (META.temMunicipio) {                                  // 1) coluna Município na aba Geral (reage aos filtros)
+    FILTRADOS.forEach(r => { const id = porNome[norm(r.mun)]; if (id) MUN_VALORES[id] = (MUN_VALORES[id]||0) + 1; });
+    banner.className = 'banner ok'; banner.innerHTML = '✅ Dados reais: contagem de processos por município (coluna "Município"), respeitando os filtros.';
+  } else if (META.municipios && META.municipios.length) {   // 2) aba Demandas_Municipios
+    META.municipios.forEach(m => { const id = porNome[norm(m.nome)]; if (id) MUN_VALORES[id] = (MUN_VALORES[id]||0) + m.quantidade; });
+    banner.className = 'banner ok'; banner.innerHTML = '✅ Dados reais da aba "Demandas_Municipios".';
+  } else {                                                  // 3) esboço com valores ilustrativos
+    const peso = {'2408102':60,'2408003':25,'2403251':22,'2412005':10,'2402006':9,'2407104':7,'2405801':6,'2410009':5,'2411205':5,'2414407':4};
+    Object.keys(MUN_NOMES).forEach(id => { const h = (parseInt(id,10)*9301+49297)%233280/233280; MUN_VALORES[id] = Math.round(h*40 + (peso[id]||0)*12); });
+  }
+  const vals = Object.values(MUN_VALORES).filter(v=>v>0).sort((a,b)=>a-b);
+  // 6 faixas por quantis; remove limites repetidos
+  ESCALA = [...new Set([0,1,2,3,4,5].map(i => vals.length ? vals[Math.floor(vals.length*i/6)] : i+1))];
+  ESCALA[0] = 1;
+  CAMADA.setStyle(estilo);
+  if (LEGENDA) {
+    const linhas = [`<i style="background:${CORES[0]}"></i>Sem demanda`];
+    ESCALA.forEach((ini,i) => { const fim = ESCALA[i+1]; linhas.push(`<i style="background:${CORES[i+1]}"></i>${fim ? (fim-1>ini ? fmt(ini)+' – '+fmt(fim-1) : fmt(ini)) : '≥ '+fmt(ini)}`); });
+    LEGENDA.getContainer().innerHTML = '<b>Demandas</b><br>' + linhas.join('<br>');
+  }
+  const rank = Object.entries(MUN_VALORES).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]);
+  const max = rank[0] ? rank[0][1] : 1;
+  document.getElementById('mun-rank').innerHTML = rank.slice(0,10).map(([id,v],i) =>
+    `<li><span style="width:18px;color:var(--muted)">${i+1}</span><span style="flex:1">${esc(MUN_NOMES[id])}<div class="bar" style="width:${v/max*100}%"></div></span><span class="n">${fmt(v)}</span></li>`).join('');
+  const total = rank.reduce((s,[,v])=>s+v,0);
+  set('mun-resumo', `${rank.length} de ${Object.keys(MUN_NOMES).length} municípios com demandas · total ${fmt(total)}`);
+}
+// classe 0 = sem demanda; classes 1..6 = faixas por quantil (limites inferiores em ESCALA)
+function classe(v){ if(!v) return 0; let k=1; for(let i=1;i<ESCALA.length;i++) if(v>=ESCALA[i]) k=i+1; return k; }
+function cor(v){ return CORES[classe(v)]; }
+function estilo(f){ return {fillColor: cor(MUN_VALORES[f.properties.codarea]), weight:.8, color:'#ffffff', fillOpacity:.88}; }
+function infoMun(f){
+  const id = f.properties.codarea, v = MUN_VALORES[id]||0;
+  const total = Object.values(MUN_VALORES).reduce((a,b)=>a+b,0)||1;
+  const pos = Object.values(MUN_VALORES).filter(x=>x>v).length + 1;
+  document.getElementById('mun-info').innerHTML = `<div style="color:var(--muted);font-size:11.5px">MUNICÍPIO · IBGE ${id}</div><div style="font-weight:700;font-size:16px;margin:2px 0 6px">${esc(MUN_NOMES[id]||id)}</div>
+    <div class="big">${fmt(v)}</div><div>demandas · ${(v/total*100).toFixed(1).replace('.',',')}% do estado · ${pos}º lugar</div>`;
+}
+
+/* ============================================================
+   UTILITÁRIOS E EVENTOS
+   ============================================================ */
+function fmt(n){ return Number(n||0).toLocaleString('pt-BR'); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function set(id, v){ document.getElementById(id).textContent = v; }
+function overlay(on, msg){ const o=document.getElementById('overlay'); o.style.display = on?'flex':'none'; if(msg) set('overlay-msg', msg); }
+let _t; function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(_t); _t=setTimeout(()=>t.classList.remove('show'), 3500); }
+const iso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+
+['setor','tipo','reu','origem','resp'].forEach(k => document.getElementById('f-'+k).addEventListener('change', e => { FILTROS[k]=e.target.value; PAGE=0; render(); }));
+['ini','fim'].forEach(k => document.getElementById('f-'+k).addEventListener('change', e => { FILTROS[k]=e.target.value; marcarQuick(''); PAGE=0; render(); }));
+let _b; document.getElementById('f-busca').addEventListener('input', e => { clearTimeout(_b); _b=setTimeout(()=>{ FILTROS.busca=e.target.value; PAGE=0; render(); }, 250); });
+document.querySelectorAll('.quick .chip-btn').forEach(b => b.addEventListener('click', () => {
+  const q = b.dataset.q, hoje = new Date();
+  if (q==='tudo') { FILTROS.ini=''; FILTROS.fim=''; }
+  else if (q==='ano') { FILTROS.ini = hoje.getFullYear()+'-01-01'; FILTROS.fim = iso(hoje); }
+  else { FILTROS.ini = iso(new Date(hoje - (+q)*864e5)); FILTROS.fim = iso(hoje); }
+  marcarQuick(q); PAGE=0; syncSelects(); render();
+}));
+document.querySelectorAll('#seg-tipo button').forEach(b => b.addEventListener('click', () => {
+  MODO_TIPO = b.dataset.m; document.querySelectorAll('#seg-tipo button').forEach(x=>x.classList.toggle('on', x===b));
+  FILTROS.tipo=''; montarSelects(); render();
+}));
+
+Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
+Chart.defaults.color = '#5b6b7d';
+initMapa();
+carregarDados(false);
+</script>
+</body>
+</html>

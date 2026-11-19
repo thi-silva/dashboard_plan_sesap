@@ -1,0 +1,4 @@
+# credenciais e dados sensíveis – nunca versionar
+credenciais/
+data/
+__pycache__/
