@@ -89,6 +89,9 @@
   .leaflet-tooltip{font-family:Inter;font-size:12px}
   .info-box{background:#f6f9fc;border-radius:8px;padding:12px;margin-bottom:12px;font-size:13px}
   .info-box .big{font-size:24px;font-weight:700;color:var(--pri)}
+  .empty-state{height:420px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px;padding:24px;border:1.5px dashed var(--line);border-radius:10px;background:#fafcfe;color:var(--muted)}
+  .empty-state b{color:var(--ink)}
+  .empty-state .quick{justify-content:center}
 
   #overlay{position:fixed;inset:0;background:rgba(243,246,250,.85);display:flex;align-items:center;justify-content:center;z-index:2000;flex-direction:column;gap:12px;font-weight:600;color:var(--pri)}
   #overlay .spin{display:block;width:34px;height:34px;border-width:3px}
@@ -118,7 +121,6 @@
     <div class="f"><label>Tipo de processo (Objeto)</label><select id="f-tipo"></select></div>
     <div class="f"><label>Réu</label><select id="f-reu"></select></div>
     <div class="f"><label>Origem</label><select id="f-origem"></select></div>
-    <div class="f"><label>Responsável</label><select id="f-resp"></select></div>
     <div class="f date"><label>Autuação de</label><input type="date" id="f-ini"></div>
     <div class="f date"><label>até</label><input type="date" id="f-fim"></div>
     <div class="f" style="flex:1.4"><label>Buscar (nº processo, SEI, observações…)</label><input id="f-busca" placeholder="Digite para buscar…"></div>
@@ -152,28 +154,32 @@
     </div>
 
     <div class="card c6">
-      <h2>Processos por setor</h2><div class="hint">Clique em uma barra para filtrar · processos com vários setores contam para cada um</div>
+      <h2>Processos por setor</h2><div class="hint">Clique em um setor para ver os tipos de processo movimentados para lá · processos com vários setores contam para cada um</div>
       <div class="chart-box tall"><canvas id="ch-setor"></canvas></div>
     </div>
     <div class="card c6">
       <div class="head">
-        <div><h2>Tipos de processo mais demandados</h2><div class="hint">Clique em uma barra para filtrar</div></div>
-        <div class="seg" id="seg-tipo"><button class="on" data-m="det">Detalhado</button><button data-m="agr">Agrupado</button></div>
+        <div><h2 id="tipo-titulo">Tipos de processo mais demandados</h2><div class="hint" id="tipo-hint">Selecione um setor ao lado para detalhar as demandas</div></div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-ghost" id="btn-tipo-voltar" style="display:none;padding:4px 10px;font-size:12px" onclick="voltarCategorias()">‹ Categorias</button>
+          <div class="seg" id="seg-tipo"><button data-m="det">Detalhado</button><button class="on" data-m="agr">Agrupado</button></div>
+        </div>
       </div>
-      <div class="chart-box tall"><canvas id="ch-tipo"></canvas></div>
+      <div id="tipo-empty" class="empty-state">
+        <div>Clique em uma barra de <b>Processos por setor</b> ao lado para visualizar quais tipos de demanda chegam àquele setor.</div>
+        <div class="quick" id="setor-atalhos"></div>
+        <button class="btn btn-ghost" style="font-size:12px;padding:6px 12px" onclick="VER_TODOS_TIPOS=true;render()">Ver visão geral de todos os setores</button>
+      </div>
+      <div class="chart-box tall" id="tipo-chart-wrap" style="display:none"><canvas id="ch-tipo"></canvas></div>
     </div>
 
-    <div class="card c4">
+    <div class="card c6">
       <h2>Origem da demanda</h2><div class="hint">Canal de entrada do processo</div>
       <div class="chart-box"><canvas id="ch-origem"></canvas></div>
     </div>
-    <div class="card c4">
+    <div class="card c6">
       <h2>Polo passivo (Réu)</h2><div class="hint">Combinação de entes demandados</div>
       <div class="chart-box"><canvas id="ch-reu"></canvas></div>
-    </div>
-    <div class="card c4">
-      <h2>Processos por responsável</h2><div class="hint">Top 12 servidores atribuídos</div>
-      <div class="chart-box"><canvas id="ch-resp"></canvas></div>
     </div>
   </section>
 
@@ -222,12 +228,18 @@ const CFG = {
    ============================================================ */
 let DB = [];          // registros normalizados
 let META = {};
-let FILTROS = {setor:'', tipo:'', reu:'', origem:'', resp:'', ini:'', fim:'', busca:''};
-let MODO_TIPO = 'det';
+let FILTROS = {setor:'', tipo:'', reu:'', origem:'', ini:'', fim:'', busca:''};
+let MODO_TIPO = 'agr';
+let DRILL_GRUPO = '';
+let VER_TODOS_TIPOS = false;
 let PAGE = 0; const PAGE_SIZE = 50;
 let FILTRADOS = [];
 const CHARTS = {};
 const PALETA = ['#0b5cad','#13a77a','#e8a317','#7b5cd6','#d64545','#1aa3b8','#f07c2a','#5a8f29','#c2449f','#4a6fa5','#8c6d46','#2e9c9c','#a35dd6','#6b7a8c','#b8a21a'];
+// Tipos exibidos ao detalhar setores específicos (evita poluição visual com registros residuais)
+const SETOR_TIPOS_PERMITIDOS = {
+  UNICAT: new Set(['05 – Medicamentos', '22 – Insumos', '19 – Nutrição']),
+};
 
 /* ============================================================
    CARGA DE DADOS
@@ -317,11 +329,10 @@ function montarSelects(){
   preencher('f-tipo', contar(DB, r => MODO_TIPO==='agr' ? r.grupos : r.objetos));
   preencher('f-reu', contar(DB, r=>r.reu));
   preencher('f-origem', contar(DB, r=>r.origem));
-  preencher('f-resp', contar(DB, r=>r.resp));
   syncSelects();
 }
 function syncSelects(){
-  ['setor','tipo','reu','origem','resp'].forEach(k => {
+  ['setor','tipo','reu','origem'].forEach(k => {
     const el = document.getElementById('f-'+k);
     if (FILTROS[k] && ![...el.options].some(o=>o.value===FILTROS[k])) el.insertAdjacentHTML('beforeend', `<option value="${esc(FILTROS[k])}">${esc(FILTROS[k])}</option>`);
     el.value = FILTROS[k];
@@ -339,19 +350,30 @@ function aplicarFiltros(){
     (!FILTROS.tipo || r.objetos.includes(FILTROS.tipo) || r.grupos.includes(FILTROS.tipo)) &&
     (!FILTROS.reu || r.reu === FILTROS.reu) &&
     (!FILTROS.origem || r.origem === FILTROS.origem) &&
-    (!FILTROS.resp || r.resp === FILTROS.resp) &&
     (!ini || (r.aut && r.aut >= ini)) && (!fim || (r.aut && r.aut <= fim)) &&
     (!busca || r.busca.includes(busca))
   );
 }
-function setFiltro(k, v){ FILTROS[k] = (FILTROS[k] === v) ? '' : v; PAGE = 0; syncSelects(); render(); }
-function limparFiltros(){ Object.keys(FILTROS).forEach(k=>FILTROS[k]=''); marcarQuick('tudo'); PAGE=0; syncSelects(); render(); }
+function setFiltro(k, v){
+  FILTROS[k] = (FILTROS[k] === v) ? '' : v;
+  if (k === 'setor') { DRILL_GRUPO = ''; if (!FILTROS.setor) VER_TODOS_TIPOS = false; }
+  PAGE = 0; syncSelects(); render();
+}
+function limparFiltros(){ Object.keys(FILTROS).forEach(k=>FILTROS[k]=''); DRILL_GRUPO=''; VER_TODOS_TIPOS=false; marcarQuick('tudo'); PAGE=0; syncSelects(); render(); }
+function voltarCategorias(){ DRILL_GRUPO=''; if (/^03 –/.test(FILTROS.tipo)) FILTROS.tipo=''; PAGE=0; syncSelects(); render(); }
 function marcarQuick(q){ document.querySelectorAll('.quick .chip-btn').forEach(b => b.classList.toggle('on', b.dataset.q===q)); }
 
-const NOMES = {setor:'Setor', tipo:'Tipo', reu:'Réu', origem:'Origem', resp:'Responsável', ini:'De', fim:'Até', busca:'Busca'};
+const NOMES = {setor:'Setor', tipo:'Tipo', reu:'Réu', origem:'Origem', ini:'De', fim:'Até', busca:'Busca'};
+function removerChip(k){
+  FILTROS[k]='';
+  if(k==='setor'){ DRILL_GRUPO=''; VER_TODOS_TIPOS=false; }
+  if(k==='tipo'){ DRILL_GRUPO=''; }
+  if(k==='ini'||k==='fim') marcarQuick('');
+  PAGE=0; syncSelects(); render();
+}
 function renderChips(){
   document.getElementById('chips').innerHTML = Object.entries(FILTROS).filter(([,v])=>v).map(([k,v]) =>
-    `<span class="chip">${NOMES[k]}: <b>${esc(k==='ini'||k==='fim' ? v.split('-').reverse().join('/') : v)}</b><button onclick="FILTROS['${k}']='';${k==='ini'||k==='fim'?"marcarQuick('');":''}syncSelects();render()">✕</button></span>`).join('');
+    `<span class="chip">${NOMES[k]}: <b>${esc(k==='ini'||k==='fim' ? v.split('-').reverse().join('/') : v)}</b><button onclick="removerChip('${k}')">✕</button></span>`).join('');
 }
 
 /* ============================================================
@@ -385,7 +407,7 @@ function chart(id, cfg){
   if (CHARTS[id]) { CHARTS[id].data = cfg.data; CHARTS[id].options = cfg.options; CHARTS[id].update(); return; }
   CHARTS[id] = new Chart(document.getElementById(id), cfg);
 }
-function barH(id, pares, filtroKey, cor){
+function barH(id, pares, filtroKey, cor, onClickFn){
   const ativo = FILTROS[filtroKey];
   chart(id, {type:'bar',
     data:{labels: pares.map(p=>p[0]), datasets:[{data: pares.map(p=>p[1]), borderRadius:4,
@@ -393,7 +415,7 @@ function barH(id, pares, filtroKey, cor){
     options:{indexAxis:'y', maintainAspectRatio:false, layout:{padding:{left:6}}, plugins:{legend:{display:false},
       tooltip:{callbacks:{label: c => ' ' + fmt(c.raw) + ' processos'}}},
       scales:{x:{grid:{color:'#eef2f6'}, ticks:{precision:0}}, y:{grid:{display:false}, ticks:{autoSkip:false, font:{size:11}, callback(v){ const l=this.getLabelForValue(v); return l.length>30? l.slice(0,29)+'…' : l; }}}},
-      onClick:(e,els,ch) => { if(els.length) setFiltro(filtroKey, ch.data.labels[els[0].index]); },
+      onClick:(e,els,ch) => { if(els.length) (onClickFn || (v => setFiltro(filtroKey, v)))(ch.data.labels[els[0].index]); },
       onHover:(e,els) => e.native.target.style.cursor = els.length ? 'pointer' : 'default'}
   });
 }
@@ -429,11 +451,40 @@ function renderCharts(){
                             {label:'Autuações', data: vals, backgroundColor:'#0b5cadcc', borderRadius:4}]},
     options:{maintainAspectRatio:false, plugins:{legend:{position:'top', align:'end', labels:{boxWidth:12}}}, scales:{x:{grid:{display:false}}, y:{grid:{color:'#eef2f6'}, ticks:{precision:0}}}}
   });
-  barH('ch-setor', contar(F, r=>r.setores).slice(0, CFG.TOP), 'setor', '#0b5cad');
-  barH('ch-tipo', contar(F, r=> MODO_TIPO==='agr' ? r.grupos : r.objetos).slice(0, CFG.TOP), 'tipo', '#13a77a');
+  const setoresPares = contar(F, r=>r.setores);
+  barH('ch-setor', setoresPares.slice(0, CFG.TOP), 'setor', '#0b5cad');
+
+  const mostrarTipos = Boolean(FILTROS.setor || VER_TODOS_TIPOS);
+  document.getElementById('tipo-empty').style.display = mostrarTipos ? 'none' : 'flex';
+  document.getElementById('tipo-chart-wrap').style.display = mostrarTipos ? 'block' : 'none';
+  document.getElementById('btn-tipo-voltar').style.display = (mostrarTipos && DRILL_GRUPO) ? 'inline-flex' : 'none';
+
+  if (!mostrarTipos) {
+    set('tipo-titulo', 'Tipos de processo mais demandados');
+    set('tipo-hint', 'Selecione um setor ao lado para detalhar as demandas');
+    document.getElementById('setor-atalhos').innerHTML = setoresPares.slice(0,5)
+      .map(([s,n]) => `<button class="chip-btn" onclick="setFiltro('setor','${esc(s)}')">${esc(s)} (${fmt(n)})</button>`).join('');
+  } else {
+    const escopo = FILTROS.setor ? 'em ' + FILTROS.setor : '(todos os setores)';
+    if (DRILL_GRUPO) {
+      set('tipo-titulo', DRILL_GRUPO + ' ' + escopo);
+      set('tipo-hint', 'Clique em uma categoria específica para filtrar os processos');
+      const pares = contar(F, r => r.objetos.filter(o => grupoObjeto(o) === DRILL_GRUPO));
+      barH('ch-tipo', pares.slice(0, CFG.TOP), 'tipo', '#13a77a');
+    } else {
+      const permitidos = SETOR_TIPOS_PERMITIDOS[FILTROS.setor];
+      let pares = contar(F, r => MODO_TIPO==='agr' ? r.grupos : r.objetos);
+      if (permitidos) pares = pares.filter(([k]) => permitidos.has(k));
+      set('tipo-titulo', 'Tipos de processo ' + escopo);
+      set('tipo-hint', permitidos ? 'Principais demandas do setor · clique em uma barra para filtrar' : (MODO_TIPO==='agr' ? 'Clique em "03 – Cirurgias (todas)" para abrir as especialidades ou em outro tipo para filtrar' : 'Clique em uma barra para filtrar'));
+      barH('ch-tipo', pares.slice(0, CFG.TOP), 'tipo', '#13a77a', v => {
+        if (MODO_TIPO==='agr' && v==='03 – Cirurgias (todas)') { DRILL_GRUPO = v; FILTROS.tipo = v; PAGE = 0; syncSelects(); render(); }
+        else setFiltro('tipo', v);
+      });
+    }
+  }
   donut('ch-origem', contar(F, r=>r.origem), 'origem');
   donut('ch-reu', contar(F, r=>r.reu), 'reu');
-  barH('ch-resp', contar(F, r=>r.resp).slice(0,12), 'resp', '#7b5cd6');
 }
 
 function renderTabela(){
@@ -547,7 +598,12 @@ function overlay(on, msg){ const o=document.getElementById('overlay'); o.style.d
 let _t; function toast(m){ const t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(_t); _t=setTimeout(()=>t.classList.remove('show'), 3500); }
 const iso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 
-['setor','tipo','reu','origem','resp'].forEach(k => document.getElementById('f-'+k).addEventListener('change', e => { FILTROS[k]=e.target.value; PAGE=0; render(); }));
+['setor','tipo','reu','origem'].forEach(k => document.getElementById('f-'+k).addEventListener('change', e => {
+  FILTROS[k]=e.target.value;
+  if(k==='setor'){ DRILL_GRUPO=''; if(!FILTROS.setor) VER_TODOS_TIPOS=false; }
+  if(k==='tipo' && !/^03 –/.test(FILTROS.tipo)) DRILL_GRUPO='';
+  PAGE=0; render();
+}));
 ['ini','fim'].forEach(k => document.getElementById('f-'+k).addEventListener('change', e => { FILTROS[k]=e.target.value; marcarQuick(''); PAGE=0; render(); }));
 let _b; document.getElementById('f-busca').addEventListener('input', e => { clearTimeout(_b); _b=setTimeout(()=>{ FILTROS.busca=e.target.value; PAGE=0; render(); }, 250); });
 document.querySelectorAll('.quick .chip-btn').forEach(b => b.addEventListener('click', () => {
@@ -558,7 +614,8 @@ document.querySelectorAll('.quick .chip-btn').forEach(b => b.addEventListener('c
   marcarQuick(q); PAGE=0; syncSelects(); render();
 }));
 document.querySelectorAll('#seg-tipo button').forEach(b => b.addEventListener('click', () => {
-  MODO_TIPO = b.dataset.m; document.querySelectorAll('#seg-tipo button').forEach(x=>x.classList.toggle('on', x===b));
+  MODO_TIPO = b.dataset.m; DRILL_GRUPO = '';
+  document.querySelectorAll('#seg-tipo button').forEach(x=>x.classList.toggle('on', x===b));
   FILTROS.tipo=''; montarSelects(); render();
 }));
 
