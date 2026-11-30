@@ -1,0 +1,696 @@
+"""
+Painel de Demandas Judiciais – SESAP/RN (Streamlit)
+
+Pode rodar:
+- Online no Streamlit Community Cloud (lendo a planilha privada via st.secrets["gcp_service_account"])
+- Localmente (via credenciais/service_account.json, credenciais/token.json ou fallback data/geral.csv)
+"""
+from __future__ import annotations
+
+import csv
+import json
+import re
+import time
+import unicodedata
+from collections import Counter
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+import pandas as pd
+import plotly.graph_objects as go
+import requests
+import streamlit as st
+
+BASE = Path(__file__).resolve().parent
+CONFIG_FILE = BASE / "config.json"
+CRED_DIR = BASE / "credenciais"
+CSV_LOCAL = BASE / "data" / "geral.csv"
+
+CONFIG_PADRAO = {
+    "spreadsheet_id": "195Fy7iX79yqFIp1gGdLBQQmJv-s6Q-govg1o2Kp6Ysw",
+    "aba": "Geral",
+    "aba_municipios": "Demandas_Municipios",
+}
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+
+PALETA = [
+    "#0b5cad", "#13a77a", "#e8a317", "#7b5cd6", "#d64545",
+    "#1aa3b8", "#f07c2a", "#5a8f29", "#c2449f", "#4a6fa5",
+]
+# Tipos exibidos ao detalhar setores específicos (evita poluição visual com registros residuais)
+SETOR_TIPOS_PERMITIDOS = {
+    "UNICAT": {"05 – Medicamentos", "22 – Insumos", "19 – Nutrição"},
+}
+
+st.set_page_config(
+    page_title="Painel de Demandas Judiciais – SESAP/RN",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+      .block-container {padding-top: 1.4rem; padding-bottom: 2rem;}
+      .sesap-header {
+        background: linear-gradient(120deg, #08396b, #0b5cad 60%, #0f7bd8);
+        color: #fff; padding: 18px 24px; border-radius: 12px; margin-bottom: 16px;
+      }
+      .sesap-header h1 {margin: 0; font-size: 1.5rem; font-weight: 700;}
+      .sesap-header p {margin: 4px 0 0; opacity: 0.88; font-size: 0.88rem;}
+      div[data-testid="stMetric"] {
+        background: #fff; border: 1px solid #e3e9f0; border-left: 4px solid #0b5cad;
+        border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(16,40,70,.05);
+      }
+      .empty-box {
+        border: 1.5px dashed #cfd9e4; border-radius: 10px; background: #fafcfe;
+        padding: 36px 24px; text-align: center; color: #5b6b7d; margin-top: 8px;
+      }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ------------------------------------------------------------------ utilitários
+def carregar_config() -> dict:
+    cfg = dict(CONFIG_PADRAO)
+    if CONFIG_FILE.exists():
+        cfg.update(json.loads(CONFIG_FILE.read_text(encoding="utf-8")))
+    return cfg
+
+
+def norm(s: object) -> str:
+    txt = unicodedata.normalize("NFD", str(s or ""))
+    txt = "".join(c for c in txt if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", txt).upper().strip()
+
+
+def fmt(n: float | int) -> str:
+    return f"{int(round(n)):,}".replace(",", ".")
+
+
+def parse_data(s: str) -> pd.Timestamp | None:
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", str(s or "").strip())
+    if not m:
+        return None
+    try:
+        dt = pd.Timestamp(year=int(m[3]), month=int(m[2]), day=int(m[1]))
+    except ValueError:
+        return None
+    hoje = pd.Timestamp.now().normalize() + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+    return dt if (dt.year >= 2010 and dt <= hoje) else None
+
+
+def split_objeto(s: str) -> list[str]:
+    s = re.sub(r"\s+", " ", str(s or "").replace('"', "").replace("“", "").replace("”", "")).strip()
+    if not s:
+        return []
+    partes = re.split(r",\s*(?=\d{1,2}\s*[–-])", s)
+    out = []
+    for p in partes:
+        p = p.strip()
+        if not p:
+            continue
+        p = re.sub(r"^(\d{1,2})\s*[–-]\s*", lambda m: f"{m.group(1).zfill(2)} – ", p)
+        out.append(p)
+    return out
+
+
+def grupo_objeto(o: str) -> str:
+    return "03 – Cirurgias (todas)" if o.startswith("03 –") else o
+
+
+def split_reu(s: str) -> str:
+    ordem = ["Estado", "Município", "União"]
+    partes = [p.strip() for p in str(s or "").split(",") if p.strip()]
+    if not partes:
+        return "Não informado"
+    partes.sort(key=lambda x: ordem.index(x) if x in ordem else 99)
+    return " + ".join(partes)
+
+
+# ------------------------------------------------------------------ leitura de dados
+def _sessao_google():
+    """Obtém sessão autenticada via Secrets (Streamlit Cloud), service_account.json ou token.json."""
+    from google.auth.transport.requests import AuthorizedSession, Request
+
+    # 1. Streamlit Cloud Secrets (service account)
+    try:
+        if "gcp_service_account" in st.secrets:
+            from google.oauth2 import service_account
+            info = dict(st.secrets["gcp_service_account"])
+            creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+            return AuthorizedSession(creds), "Google Sheets (ao vivo · Service Account)"
+    except Exception:
+        pass
+
+    # 2. Arquivo local service_account.json
+    sa_file = CRED_DIR / "service_account.json"
+    if sa_file.exists():
+        from google.oauth2 import service_account
+        creds = service_account.Credentials.from_service_account_file(str(sa_file), scopes=SCOPES)
+        return AuthorizedSession(creds), "Google Sheets (ao vivo · Service Account)"
+
+    # 3. Token OAuth local (gerado pelo server.py)
+    token_file = CRED_DIR / "token.json"
+    if token_file.exists():
+        from google.oauth2.credentials import Credentials
+        creds = Credentials.from_authorized_user_file(str(token_file), SCOPES)
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+            token_file.write_text(creds.to_json(), encoding="utf-8")
+        if creds and creds.valid:
+            return AuthorizedSession(creds), "Google Sheets (ao vivo · OAuth)"
+
+    return None, None
+
+
+def _ler_aba_google(sessao, sid: str, aba: str) -> list[list[str]] | None:
+    r = sessao.get(
+        f"{SHEETS_API}/{sid}/values/{quote(aba)}",
+        params={"valueRenderOption": "FORMATTED_VALUE", "majorDimension": "ROWS"},
+        timeout=60,
+    )
+    if r.status_code == 400 and "Unable to parse range" in r.text:
+        return None
+    r.raise_for_status()
+    return r.json().get("values", [])
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def carregar_dados_brutos() -> dict:
+    cfg = carregar_config()
+    inicio = time.time()
+    sessao, origem_fonte = _sessao_google()
+
+    if sessao is not None:
+        sid = cfg["spreadsheet_id"]
+        valores = _ler_aba_google(sessao, sid, cfg["aba"])
+        if not valores:
+            raise RuntimeError(f"A aba '{cfg['aba']}' está vazia ou não foi encontrada.")
+        meta_resp = sessao.get(f"{SHEETS_API}/{sid}", params={"fields": "properties.title"}, timeout=30)
+        meta_resp.raise_for_status()
+        planilha = meta_resp.json()["properties"]["title"]
+
+        municipios = None
+        if cfg.get("aba_municipios"):
+            mv = _ler_aba_google(sessao, sid, cfg["aba_municipios"])
+            if mv:
+                municipios = []
+                for l in mv[1:]:
+                    if l and str(l[0]).strip():
+                        q = str(l[1] if len(l) > 1 else "0").replace(".", "").replace(",", ".")
+                        try:
+                            qf = float(q)
+                        except ValueError:
+                            qf = 0.0
+                        municipios.append({"nome": str(l[0]).strip(), "quantidade": qf})
+
+        header, linhas = valores[0], valores[1:]
+    elif CSV_LOCAL.exists():
+        with open(CSV_LOCAL, encoding="utf-8-sig", newline="") as f:
+            valores = list(csv.reader(f))
+        header, linhas = valores[0], valores[1:]
+        planilha = f"SESAP – Planilha Principal (cópia local {CSV_LOCAL.name})"
+        origem_fonte = "Arquivo local (data/geral.csv)"
+        municipios = None
+    else:
+        raise RuntimeError(
+            "Nenhuma fonte de dados configurada. Configure `gcp_service_account` nos Secrets "
+            "do Streamlit ou exporte `data/geral.csv`."
+        )
+
+    n = len(header)
+    rows = [(r + [""] * n)[:n] for r in linhas if any(str(c).strip() for c in r)]
+    return {
+        "planilha": planilha,
+        "aba": cfg["aba"],
+        "header": header,
+        "rows": rows,
+        "municipios": municipios,
+        "origem_fonte": origem_fonte,
+        "atualizado_em": datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
+        "tempo_seg": round(time.time() - inicio, 2),
+    }
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def montar_dataframe(payload_key: str, header: list[str], rows: list[list[str]]) -> tuple[pd.DataFrame, bool]:
+    H = [norm(h) for h in header]
+
+    def col(*nomes: str) -> int:
+        for n in nomes:
+            nn = norm(n)
+            for i, h in enumerate(H):
+                if h == nn or h.startswith(nn):
+                    return i
+        return -1
+
+    C = {
+        "data": col("Data"),
+        "proc": col("N° DO PROCESSO", "Nº DO PROCESSO", "N DO PROCESSO"),
+        "reu": col("Réu"),
+        "sei": col("N° SEI", "Nº SEI"),
+        "obj": col("Objeto"),
+        "dest": col("Destinatário"),
+        "resp": col("Atribuído"),
+        "obs": col("Observações"),
+        "aut": col("Autuação na CDJ", "Autuação"),
+        "origem": col("Origem"),
+        "mun": col("Município", "Municipio"),
+    }
+
+    def g(r: list[str], i: int) -> str:
+        return str(r[i]).strip() if 0 <= i < len(r) and r[i] is not None else ""
+
+    registros = []
+    for r in rows:
+        objetos = split_objeto(g(r, C["obj"])) or ["Não informado"]
+        grupos = list(dict.fromkeys(grupo_objeto(o) for o in objetos))
+        setores = [s.strip() for s in g(r, C["dest"]).split(",") if s.strip()] or ["Não informado"]
+        aut_raw = g(r, C["aut"])
+        data_raw = g(r, C["data"])
+        aut_dt = parse_data(aut_raw) or parse_data(data_raw)
+        reu_raw = g(r, C["reu"])
+        mun = g(r, C["mun"])
+        proc = g(r, C["proc"])
+        sei = g(r, C["sei"])
+        obs = g(r, C["obs"])
+        obj_raw = g(r, C["obj"])
+        dest_raw = g(r, C["dest"])
+        resp = g(r, C["resp"]) or "Não atribuído"
+        origem = g(r, C["origem"]) or "Não informado"
+        registros.append({
+            "aut_raw": aut_raw or data_raw,
+            "data": data_raw,
+            "aut": aut_dt,
+            "proc": proc,
+            "reu_raw": reu_raw,
+            "reu": split_reu(reu_raw),
+            "sei": sei,
+            "obj_raw": obj_raw,
+            "objetos": objetos,
+            "grupos": grupos,
+            "dest_raw": dest_raw,
+            "setores": setores,
+            "resp": resp,
+            "origem": origem,
+            "obs": obs,
+            "mun": mun,
+            "busca": norm(" ".join([proc, sei, obs, obj_raw, dest_raw, reu_raw, mun])),
+        })
+    return pd.DataFrame(registros), C["mun"] >= 0
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def carregar_malha_rn() -> tuple[dict, dict[str, str]]:
+    geo = requests.get(
+        "https://servicodados.ibge.gov.br/api/v3/malhas/estados/24"
+        "?formato=application/vnd.geo+json&intrarregiao=municipio&qualidade=intermediaria",
+        timeout=30,
+    ).json()
+    muns = requests.get(
+        "https://servicodados.ibge.gov.br/api/v1/localidades/estados/24/municipios",
+        timeout=30,
+    ).json()
+    nomes = {str(m["id"]): m["nome"] for m in muns}
+    return geo, nomes
+
+
+def contar_lista(df: pd.DataFrame, col_name: str) -> list[tuple[str, int]]:
+    c: Counter[str] = Counter()
+    for vals in df[col_name]:
+        if isinstance(vals, list):
+            for v in vals:
+                c[v] += 1
+        else:
+            c[vals] += 1
+    return c.most_common()
+
+
+# ------------------------------------------------------------------ estado & carga
+if "drill_grupo" not in st.session_state:
+    st.session_state.drill_grupo = ""
+if "ver_todos_tipos" not in st.session_state:
+    st.session_state.ver_todos_tipos = False
+if "modo_tipo" not in st.session_state:
+    st.session_state.modo_tipo = "Agrupado"
+for _k in ("f_setor", "f_tipo"):
+    _pk = f"_pending_{_k}"
+    if _pk in st.session_state:
+        st.session_state[_k] = st.session_state.pop(_pk)
+
+try:
+    payload = carregar_dados_brutos()
+except Exception as exc:
+    st.error(f"Erro ao carregar dados: {exc}")
+    st.stop()
+
+df, tem_municipio = montar_dataframe(
+    f"{payload['atualizado_em']}_{len(payload['rows'])}",
+    payload["header"],
+    payload["rows"],
+)
+
+# ------------------------------------------------------------------ cabeçalho
+c_head, c_btn = st.columns([5, 1.3], vertical_alignment="center")
+with c_head:
+    st.markdown(
+        f"""
+        <div class="sesap-header">
+          <h1>Painel de Demandas Judiciais – SESAP/RN</h1>
+          <p>Fonte: {payload['planilha']} · aba {payload['aba']} · {payload['origem_fonte']} ·
+          leitura em {str(payload['tempo_seg']).replace('.', ',')} s · atualizado em <b>{payload['atualizado_em']}</b></p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+with c_btn:
+    if st.button("⟳ Atualizar dados", type="primary", width='stretch'):
+        st.cache_data.clear()
+        st.rerun()
+
+# ------------------------------------------------------------------ filtros (sidebar)
+with st.sidebar:
+    st.header("Filtros")
+    setores_opts = ["Todos"] + [k for k, _ in contar_lista(df, "setores")]
+    tipos_opts = ["Todos"] + [k for k, _ in contar_lista(df, "grupos" if st.session_state.modo_tipo == "Agrupado" else "objetos")]
+    reus_opts = ["Todos"] + [k for k, _ in contar_lista(df, "reu")]
+    origens_opts = ["Todos"] + [k for k, _ in contar_lista(df, "origem")]
+
+    f_setor = st.selectbox("Setor (Destinatário)", setores_opts, key="f_setor")
+    if f_setor == "Todos":
+        f_setor = ""
+    f_tipo = st.selectbox("Tipo de processo (Objeto)", tipos_opts, key="f_tipo")
+    if f_tipo == "Todos":
+        f_tipo = ""
+    f_reu = st.selectbox("Réu", reus_opts, key="f_reu")
+    if f_reu == "Todos":
+        f_reu = ""
+    f_origem = st.selectbox("Origem", origens_opts, key="f_origem")
+    if f_origem == "Todos":
+        f_origem = ""
+
+    periodo = st.radio("Período rápido", ["Tudo", "30 dias", "90 dias", "Ano atual", "Personalizado"], horizontal=True, key="f_periodo")
+    hoje = datetime.now().date()
+    f_ini, f_fim = None, None
+    if periodo == "30 dias":
+        f_ini, f_fim = hoje - timedelta(days=30), hoje
+    elif periodo == "90 dias":
+        f_ini, f_fim = hoje - timedelta(days=90), hoje
+    elif periodo == "Ano atual":
+        f_ini, f_fim = hoje.replace(month=1, day=1), hoje
+    elif periodo == "Personalizado":
+        c1, c2 = st.columns(2)
+        f_ini = c1.date_input("De", value=None, format="DD/MM/YYYY")
+        f_fim = c2.date_input("Até", value=None, format="DD/MM/YYYY")
+
+    f_busca = st.text_input("Buscar (nº processo, SEI, observações…)", key="f_busca")
+
+    if st.button("Limpar filtros", width='stretch'):
+        for k in ["f_setor", "f_tipo", "f_reu", "f_origem", "f_busca"]:
+            if k in st.session_state:
+                del st.session_state[k]
+        st.session_state["f_periodo"] = "Tudo"
+        st.session_state.drill_grupo = ""
+        st.session_state.ver_todos_tipos = False
+        st.rerun()
+
+# Aplica filtros
+mask = pd.Series(True, index=df.index)
+if f_setor:
+    mask &= df["setores"].apply(lambda xs: f_setor in xs)
+if f_tipo:
+    mask &= df.apply(lambda r: f_tipo in r["objetos"] or f_tipo in r["grupos"], axis=1)
+if f_reu:
+    mask &= df["reu"] == f_reu
+if f_origem:
+    mask &= df["origem"] == f_origem
+if f_ini is not None:
+    ini_ts = pd.Timestamp(f_ini)
+    mask &= df["aut"].notna() & (df["aut"] >= ini_ts)
+if f_fim is not None:
+    fim_ts = pd.Timestamp(f_fim) + pd.Timedelta(hours=23, minutes=59, seconds=59)
+    mask &= df["aut"].notna() & (df["aut"] <= fim_ts)
+if f_busca.strip():
+    nb = norm(f_busca)
+    mask &= df["busca"].str.contains(re.escape(nb), regex=True)
+
+dff = df[mask].copy()
+
+# ------------------------------------------------------------------ KPIs
+total_geral = len(df)
+total_filt = len(dff)
+setores_cnt = contar_lista(dff, "setores")
+tipos_cnt = contar_lista(dff, "objetos")
+
+agora = pd.Timestamp.now()
+d30 = agora - pd.Timedelta(days=30)
+d60 = agora - pd.Timedelta(days=60)
+u30 = int((dff["aut"].notna() & (dff["aut"] >= d30) & (dff["aut"] <= agora)).sum())
+p30 = int((dff["aut"].notna() & (dff["aut"] >= d60) & (dff["aut"] < d30)).sum())
+var_pct = ((u30 - p30) / p30 * 100) if p30 else None
+
+com_data = dff[dff["aut"].notna()]
+meses_unicos = com_data["aut"].dt.to_period("M").nunique() if len(com_data) else 0
+media_mensal = round(len(com_data) / meses_unicos) if meses_unicos else 0
+
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+k1.metric("Registros exibidos", fmt(total_filt), f"{(total_filt / total_geral * 100):.1f}% do total".replace(".", ",") if total_geral else "")
+k2.metric("Total na planilha", fmt(total_geral), "aba Geral")
+k3.metric("Setores demandados", fmt(len(setores_cnt)), f"Top: {setores_cnt[0][0]}" if setores_cnt else None)
+k4.metric("Tipos de processo", fmt(len(tipos_cnt)), tipos_cnt[0][0].split("–", 1)[-1].strip()[:22] if tipos_cnt else None)
+k5.metric("Últimos 30 dias", fmt(u30), f"{var_pct:+.0f}% vs. 30d ant." if var_pct is not None else "sem base", delta_color="inverse")
+k6.metric("Média mensal", fmt(media_mensal), "autuações/mês")
+
+# ------------------------------------------------------------------ Evolução mensal
+st.subheader("Evolução mensal de autuações na CDJ")
+if len(com_data):
+    ym = com_data["aut"].dt.year * 12 + (com_data["aut"].dt.month - 1)
+    cont_m = ym.value_counts().sort_index()
+    pico = int(cont_m.max())
+    limiar = max(2, pico * 0.05)
+    validos = cont_m[cont_m >= limiar].index
+    k_min = int(validos.min()) if len(validos) else int(cont_m.index.min())
+    k_max = int(cont_m.index.max())
+    omitidos = int((ym < k_min).sum())
+
+    meses_pt = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+    labels, vals = [], []
+    for k in range(k_min, k_max + 1):
+        labels.append(f"{meses_pt[k % 12]}/{str(k // 12)[2:]}")
+        vals.append(int(cont_m.get(k, 0)))
+
+    tend = [None if i < 2 else round((vals[i] + vals[i - 1] + vals[i - 2]) / 3) for i in range(len(vals))]
+    if omitidos:
+        st.caption(f"{fmt(omitidos)} registros anteriores a {meses_pt[k_min % 12]}/{k_min // 12} não exibidos no gráfico para preservar a escala.")
+
+    fig_m = go.Figure()
+    fig_m.add_trace(go.Bar(x=labels, y=vals, name="Autuações", marker_color="#0b5cad"))
+    fig_m.add_trace(go.Scatter(x=labels, y=tend, name="Tendência (média 3 meses)", mode="lines", line=dict(color="#e8a317", width=2.5)))
+    fig_m.update_layout(height=300, margin=dict(l=10, r=10, t=20, b=10), legend=dict(orientation="h", y=1.12, x=1, xanchor="right"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig_m.update_yaxes(gridcolor="#eef2f6")
+    st.plotly_chart(fig_m, width='stretch')
+else:
+    st.info("Sem datas de autuação válidas para os filtros atuais.")
+
+# ------------------------------------------------------------------ Setores & Tipos
+col_setor, col_tipo = st.columns(2)
+
+with col_setor:
+    st.subheader("Processos por setor")
+    st.caption("Clique em um setor para ver os tipos de processo movimentados para lá · processos com vários setores contam para cada um")
+    top_setores = setores_cnt[:15]
+    if top_setores:
+        s_labels = [p[0] for p in reversed(top_setores)]
+        s_vals = [p[1] for p in reversed(top_setores)]
+        cores_s = ["#0b5cad" if (not f_setor or lbl == f_setor) else "#a9c5e3" for lbl in s_labels]
+        fig_s = go.Figure(go.Bar(x=s_vals, y=s_labels, orientation="h", marker_color=cores_s, text=s_vals, textposition="outside"))
+        fig_s.update_layout(height=430, margin=dict(l=10, r=30, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+        fig_s.update_xaxes(gridcolor="#eef2f6")
+        ev_s = st.plotly_chart(fig_s, width='stretch', on_select="rerun", selection_mode="points", key="chart_setor")
+        if ev_s and ev_s.selection and ev_s.selection.get("points"):
+            clicado = ev_s.selection["points"][0]["y"]
+            if clicado != f_setor:
+                st.session_state["_pending_f_setor"] = clicado
+                st.session_state.drill_grupo = ""
+                st.rerun()
+    else:
+        st.info("Nenhum setor encontrado.")
+
+with col_tipo:
+    mostrar_tipos = bool(f_setor or st.session_state.ver_todos_tipos)
+    c_t_head, c_t_ctrl = st.columns([3, 2], vertical_alignment="center")
+    with c_t_ctrl:
+        st.radio("Modo", ["Agrupado", "Detalhado"], horizontal=True, label_visibility="collapsed", key="modo_tipo")
+
+    if not mostrar_tipos:
+        with c_t_head:
+            st.subheader("Tipos de processo mais demandados")
+        st.caption("Selecione um setor ao lado para detalhar as demandas")
+        st.markdown(
+            '<div class="empty-box">Clique em uma barra de <b>Processos por setor</b> ao lado '
+            "para visualizar quais tipos de demanda chegam àquele setor.</div>",
+            unsafe_allow_html=True,
+        )
+        if setores_cnt:
+            st.write("")
+            atalhos = st.columns(min(5, len(setores_cnt)))
+            for idx, (s_nome, s_qtd) in enumerate(setores_cnt[:5]):
+                if atalhos[idx].button(f"{s_nome} ({fmt(s_qtd)})", width='stretch', key=f"atl_{s_nome}"):
+                    st.session_state["_pending_f_setor"] = s_nome
+                    st.session_state.drill_grupo = ""
+                    st.rerun()
+        if st.button("Ver visão geral de todos os setores", width='stretch'):
+            st.session_state.ver_todos_tipos = True
+            st.rerun()
+    else:
+        escopo = f"em {f_setor}" if f_setor else "(todos os setores)"
+        if st.session_state.drill_grupo:
+            with c_t_head:
+                st.subheader(f"{st.session_state.drill_grupo} {escopo}")
+            if st.button("‹ Voltar às categorias"):
+                st.session_state.drill_grupo = ""
+                if str(f_tipo).startswith("03 –"):
+                    st.session_state["_pending_f_tipo"] = "Todos"
+                st.rerun()
+            pares_t = contar_lista(
+                pd.DataFrame({"objetos": dff["objetos"].apply(lambda xs: [o for o in xs if grupo_objeto(o) == st.session_state.drill_grupo])}),
+                "objetos",
+            )
+            pares_t = [(k, v) for k, v in pares_t if k]
+        else:
+            with c_t_head:
+                st.subheader(f"Tipos de processo {escopo}")
+            permitidos = SETOR_TIPOS_PERMITIDOS.get(f_setor)
+            col_t = "grupos" if st.session_state.modo_tipo == "Agrupado" else "objetos"
+            pares_t = contar_lista(dff, col_t)
+            if permitidos:
+                pares_t = [(k, v) for k, v in pares_t if k in permitidos]
+                st.caption("Principais demandas do setor · clique em uma barra para filtrar")
+            elif st.session_state.modo_tipo == "Agrupado":
+                st.caption('Clique em "03 – Cirurgias (todas)" para abrir as especialidades ou em outro tipo para filtrar')
+            else:
+                st.caption("Clique em uma barra para filtrar")
+
+        top_t = pares_t[:15]
+        if top_t:
+            t_labels = [p[0] for p in reversed(top_t)]
+            t_vals = [p[1] for p in reversed(top_t)]
+            cores_t = ["#13a77a" if (not f_tipo or lbl == f_tipo) else "#9edbc7" for lbl in t_labels]
+            fig_t = go.Figure(go.Bar(x=t_vals, y=t_labels, orientation="h", marker_color=cores_t, text=t_vals, textposition="outside"))
+            fig_t.update_layout(height=400, margin=dict(l=10, r=30, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            fig_t.update_xaxes(gridcolor="#eef2f6")
+            ev_t = st.plotly_chart(fig_t, width='stretch', on_select="rerun", selection_mode="points", key="chart_tipo")
+            if ev_t and ev_t.selection and ev_t.selection.get("points"):
+                clicado_t = ev_t.selection["points"][0]["y"]
+                if st.session_state.modo_tipo == "Agrupado" and not st.session_state.drill_grupo and clicado_t == "03 – Cirurgias (todas)":
+                    st.session_state.drill_grupo = clicado_t
+                    st.session_state["_pending_f_tipo"] = clicado_t
+                    st.rerun()
+                elif clicado_t != f_tipo:
+                    st.session_state["_pending_f_tipo"] = clicado_t
+                    st.rerun()
+        else:
+            st.info("Nenhum tipo de processo encontrado para este recorte.")
+
+# ------------------------------------------------------------------ Origem & Réu
+col_orig, col_reu = st.columns(2)
+with col_orig:
+    st.subheader("Origem da demanda")
+    orig_cnt = contar_lista(dff, "origem")
+    top_o = orig_cnt[:7]
+    if len(orig_cnt) > 7:
+        top_o.append(("Outros", sum(v for _, v in orig_cnt[7:])))
+    fig_o = go.Figure(go.Pie(labels=[k for k, _ in top_o], values=[v for _, v in top_o], hole=0.58, marker=dict(colors=PALETA)))
+    fig_o.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig_o, width='stretch')
+
+with col_reu:
+    st.subheader("Polo passivo (Réu)")
+    reu_cnt = contar_lista(dff, "reu")
+    top_r = reu_cnt[:7]
+    if len(reu_cnt) > 7:
+        top_r.append(("Outros", sum(v for _, v in reu_cnt[7:])))
+    fig_r = go.Figure(go.Pie(labels=[k for k, _ in top_r], values=[v for _, v in top_r], hole=0.58, marker=dict(colors=PALETA)))
+    fig_r.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig_r, width='stretch')
+
+# ------------------------------------------------------------------ Mapa do RN
+st.subheader("🗺️ Demandas por município – Rio Grande do Norte")
+try:
+    geo_rn, mun_nomes = carregar_malha_rn()
+    por_nome = {norm(nome): mid for mid, nome in mun_nomes.items()}
+    mun_vals: dict[str, int] = {mid: 0 for mid in mun_nomes}
+
+    if tem_municipio:
+        for m in dff["mun"]:
+            mid = por_nome.get(norm(m))
+            if mid:
+                mun_vals[mid] += 1
+        st.success('Dados reais: contagem de processos por município (coluna "Município"), respeitando os filtros.')
+    elif payload.get("municipios"):
+        for item in payload["municipios"]:
+            mid = por_nome.get(norm(item["nome"]))
+            if mid:
+                mun_vals[mid] += int(round(item["quantidade"]))
+        st.success('Dados reais da aba "Demandas_Municipios".')
+    else:
+        peso = {"2408102": 60, "2408003": 25, "2403251": 22, "2412005": 10, "2402006": 9, "2407104": 7, "2405801": 6, "2410009": 5, "2411205": 5, "2414407": 4}
+        for mid in mun_nomes:
+            h = ((int(mid) * 9301 + 49297) % 233280) / 233280
+            mun_vals[mid] = round(h * 40 + peso.get(mid, 0) * 12)
+        st.warning('**Esboço:** os valores do mapa são **ilustrativos**. Quando a planilha tiver uma coluna **"Município"** (ou a aba **"Demandas_Municipios"**), o mapa passa a usar os dados reais automaticamente.')
+
+    col_mapa, col_rank = st.columns([2.2, 1])
+    with col_mapa:
+        ids = list(mun_nomes.keys())
+        fig_map = go.Figure(
+            go.Choropleth(
+                geojson=geo_rn,
+                locations=ids,
+                z=[mun_vals[i] for i in ids],
+                featureidkey="properties.codarea",
+                text=[mun_nomes[i] for i in ids],
+                hovertemplate="<b>%{text}</b><br>%{z:,} demandas<extra></extra>",
+                colorscale="Blues",
+                colorbar_title="Demandas",
+                marker_line_color="#ffffff",
+                marker_line_width=0.7,
+            )
+        )
+        fig_map.update_geos(fitbounds="locations", visible=False)
+        fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
+        st.plotly_chart(fig_map, width='stretch')
+
+    with col_rank:
+        st.markdown("**Top 10 municípios**")
+        rank = sorted(((mun_nomes[i], v) for i, v in mun_vals.items() if v > 0), key=lambda x: x[1], reverse=True)
+        df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
+        st.dataframe(df_rank, width='stretch', hide_index=True)
+        st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · total {fmt(sum(v for _, v in rank))}")
+except Exception as e:
+    st.info(f"Não foi possível carregar a malha municipal do IBGE ({e}).")
+
+# ------------------------------------------------------------------ Tabela de registros
+st.subheader("📋 Registros")
+dff_ord = dff.sort_values(by="aut", ascending=False, na_position="last")
+tabela = pd.DataFrame({
+    "Autuação": dff_ord["aut_raw"],
+    "Nº do processo": dff_ord["proc"],
+    "Réu": dff_ord["reu"],
+    "Objeto": dff_ord["obj_raw"],
+    "Setor": dff_ord["dest_raw"],
+    "Responsável": dff_ord["resp"],
+    "Origem": dff_ord["origem"],
+    "Observações": dff_ord["obs"],
+})
+st.caption(f"{fmt(len(tabela))} registros · ordenados pela data de autuação (mais recentes primeiro)")
+st.dataframe(tabela, width='stretch', hide_index=True, height=440)
+
+csv_bytes = tabela.to_csv(index=False, sep=";").encode("utf-8-sig")
+st.download_button("⬇ Exportar CSV (filtrado)", data=csv_bytes, file_name="demandas_filtradas.csv", mime="text/csv")
