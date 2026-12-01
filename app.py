@@ -7,6 +7,7 @@ Pode rodar:
 """
 from __future__ import annotations
 
+import base64
 import csv
 import json
 import re
@@ -26,6 +27,8 @@ BASE = Path(__file__).resolve().parent
 CONFIG_FILE = BASE / "config.json"
 CRED_DIR = BASE / "credenciais"
 CSV_LOCAL = BASE / "data" / "geral.csv"
+MASCOTE_FILE = BASE / "assets" / "mascote.png"
+FAVICON_FILE = BASE / "assets" / "favicon.png"
 
 CONFIG_PADRAO = {
     "spreadsheet_id": "195Fy7iX79yqFIp1gGdLBQQmJv-s6Q-govg1o2Kp6Ysw",
@@ -46,7 +49,7 @@ SETOR_TIPOS_PERMITIDOS = {
 
 st.set_page_config(
     page_title="Painel de Demandas Judiciais – SESAP/RN",
-    page_icon="📊",
+    page_icon=str(FAVICON_FILE) if FAVICON_FILE.exists() else "📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -57,7 +60,12 @@ st.markdown(
       .block-container {padding-top: 1.4rem; padding-bottom: 2rem;}
       .sesap-header {
         background: linear-gradient(120deg, #08396b, #0b5cad 60%, #0f7bd8);
-        color: #fff; padding: 18px 24px; border-radius: 12px; margin-bottom: 16px;
+        color: #fff; padding: 14px 22px; border-radius: 12px; margin-bottom: 16px;
+        display: flex; align-items: center; gap: 16px;
+      }
+      .sesap-header img.mascote {
+        height: 56px; width: auto; flex-shrink: 0;
+        filter: drop-shadow(0 2px 6px rgba(0,0,0,0.28));
       }
       .sesap-header h1 {margin: 0; font-size: 1.5rem; font-weight: 700;}
       .sesap-header p {margin: 4px 0 0; opacity: 0.88; font-size: 0.88rem;}
@@ -359,12 +367,19 @@ df, tem_municipio = montar_dataframe(
 # ------------------------------------------------------------------ cabeçalho
 c_head, c_btn = st.columns([5, 1.3], vertical_alignment="center")
 with c_head:
+    mascote_html = ""
+    if MASCOTE_FILE.exists():
+        b64 = base64.b64encode(MASCOTE_FILE.read_bytes()).decode("ascii")
+        mascote_html = f'<img class="mascote" src="data:image/png;base64,{b64}" alt="Mascote CDJ SESAP/RN">'
     st.markdown(
         f"""
         <div class="sesap-header">
-          <h1>Painel de Demandas Judiciais – SESAP/RN</h1>
-          <p>Fonte: {payload['planilha']} · aba {payload['aba']} · {payload['origem_fonte']} ·
-          leitura em {str(payload['tempo_seg']).replace('.', ',')} s · atualizado em <b>{payload['atualizado_em']}</b></p>
+          {mascote_html}
+          <div>
+            <h1>Painel de Demandas Judiciais – SESAP/RN</h1>
+            <p>Fonte: {payload['planilha']} · aba {payload['aba']} · {payload['origem_fonte']} ·
+            leitura em {str(payload['tempo_seg']).replace('.', ',')} s · atualizado em <b>{payload['atualizado_em']}</b></p>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
