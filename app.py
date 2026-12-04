@@ -27,12 +27,14 @@ BASE = Path(__file__).resolve().parent
 CONFIG_FILE = BASE / "config.json"
 CRED_DIR = BASE / "credenciais"
 CSV_LOCAL = BASE / "data" / "geral.csv"
+CSV_COD_MUNICIPIOS = BASE / "data" / "cod_municipios.csv"
 MASCOTE_FILE = BASE / "assets" / "mascote.png"
 FAVICON_FILE = BASE / "assets" / "favicon.png"
 
 CONFIG_PADRAO = {
     "spreadsheet_id": "195Fy7iX79yqFIp1gGdLBQQmJv-s6Q-govg1o2Kp6Ysw",
     "aba": "Geral",
+    "aba_cod_municipios": "cod_municipios",
     "aba_municipios": "Demandas_Municipios",
 }
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
@@ -141,6 +143,13 @@ def split_reu(s: str) -> str:
     return " + ".join(partes)
 
 
+def extrair_cod_processo(proc: str) -> str:
+    """Extrai os 4 dígitos finais do primeiro número de processo CNJ."""
+    primeiro = str(proc or "").split(";")[0].strip()
+    m = re.search(r"(\d{4})\s*$", primeiro)
+    return m.group(1) if m else ""
+
+
 # ------------------------------------------------------------------ leitura de dados
 def _sessao_google():
     """Obtém sessão autenticada via Secrets (Streamlit Cloud), service_account.json ou token.json."""
@@ -218,6 +227,15 @@ def carregar_dados_brutos() -> dict:
                             qf = 0.0
                         municipios.append({"nome": str(l[0]).strip(), "quantidade": qf})
 
+        cod_municipios: dict[str, str] = {}
+        if cfg.get("aba_cod_municipios"):
+            cv = _ler_aba_google(sessao, sid, cfg["aba_cod_municipios"])
+            if cv:
+                for l in cv[1:]:
+                    if len(l) >= 2 and str(l[0]).strip() and str(l[1]).strip():
+                        cod = re.sub(r"\D", "", str(l[0]).strip()).zfill(4)[-4:]
+                        cod_municipios[cod] = str(l[1]).strip()
+
         header, linhas = valores[0], valores[1:]
     elif CSV_LOCAL.exists():
         with open(CSV_LOCAL, encoding="utf-8-sig", newline="") as f:
@@ -226,6 +244,13 @@ def carregar_dados_brutos() -> dict:
         planilha = f"SESAP – Planilha Principal (cópia local {CSV_LOCAL.name})"
         origem_fonte = "Arquivo local (data/geral.csv)"
         municipios = None
+        cod_municipios = {}
+        if CSV_COD_MUNICIPIOS.exists():
+            with open(CSV_COD_MUNICIPIOS, encoding="utf-8-sig", newline="") as f:
+                for l in list(csv.reader(f))[1:]:
+                    if len(l) >= 2 and str(l[0]).strip() and str(l[1]).strip():
+                        cod = re.sub(r"\D", "", str(l[0]).strip()).zfill(4)[-4:]
+                        cod_municipios[cod] = str(l[1]).strip()
     else:
         raise RuntimeError(
             "Nenhuma fonte de dados configurada. Configure `gcp_service_account` nos Secrets "
@@ -240,6 +265,7 @@ def carregar_dados_brutos() -> dict:
         "header": header,
         "rows": rows,
         "municipios": municipios,
+        "cod_municipios": cod_municipios,
         "origem_fonte": origem_fonte,
         "atualizado_em": datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
         "tempo_seg": round(time.time() - inicio, 2),
@@ -309,6 +335,7 @@ def montar_dataframe(payload_key: str, header: list[str], rows: list[list[str]])
             "origem": origem,
             "obs": obs,
             "mun": mun,
+            "cod_comarca": extrair_cod_processo(proc),
             "busca": norm(" ".join([proc, sei, obs, obj_raw, dest_raw, reu_raw, mun])),
         })
     return pd.DataFrame(registros), C["mun"] >= 0
@@ -641,6 +668,9 @@ try:
     geo_rn, mun_nomes = carregar_malha_rn()
     por_nome = {norm(nome): mid for mid, nome in mun_nomes.items()}
     mun_vals: dict[str, int] = {mid: 0 for mid in mun_nomes}
+    cod_map: dict[str, str] = payload.get("cod_municipios") or {}
+    qtd_plantao = 0
+    nao_mapeados: Counter[str] = Counter()
 
     if tem_municipio:
         for m in dff["mun"]:
@@ -648,6 +678,24 @@ try:
             if mid:
                 mun_vals[mid] += 1
         st.success('Dados reais: contagem de processos por município (coluna "Município"), respeitando os filtros.')
+    elif cod_map:
+        for cod in dff["cod_comarca"]:
+            nome_mun = cod_map.get(cod)
+            if not nome_mun:
+                nao_mapeados[cod or "Sem número"] += 1
+                continue
+            if norm(nome_mun).startswith("PLANTAO"):
+                qtd_plantao += 1
+            else:
+                mid = por_nome.get(norm(nome_mun))
+                if mid:
+                    mun_vals[mid] += 1
+                else:
+                    nao_mapeados[f"{cod} ({nome_mun})"] += 1
+        st.success(
+            f'Dados reais: mapeamento dos 4 dígitos finais do nº do processo pela aba **`cod_municipios`** '
+            f'({len(cod_map)} códigos configurados), respeitando os filtros.'
+        )
     elif payload.get("municipios"):
         for item in payload["municipios"]:
             mid = por_nome.get(norm(item["nome"]))
@@ -659,7 +707,7 @@ try:
         for mid in mun_nomes:
             h = ((int(mid) * 9301 + 49297) % 233280) / 233280
             mun_vals[mid] = round(h * 40 + peso.get(mid, 0) * 12)
-        st.warning('**Esboço:** os valores do mapa são **ilustrativos**. Quando a planilha tiver uma coluna **"Município"** (ou a aba **"Demandas_Municipios"**), o mapa passa a usar os dados reais automaticamente.')
+        st.warning('**Esboço:** os valores do mapa são **ilustrativos**. Quando a planilha tiver a aba **`cod_municipios`** ou uma coluna **"Município"**, o mapa passa a usar os dados reais automaticamente.')
 
     col_mapa, col_rank = st.columns([2.2, 1])
     with col_mapa:
@@ -683,11 +731,20 @@ try:
         st.plotly_chart(fig_map, width='stretch')
 
     with col_rank:
+        if cod_map:
+            pct_pl = f"{(qtd_plantao / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None
+            st.metric("⚖️ Plantão Judiciário (5300)", fmt(qtd_plantao), pct_pl)
         st.markdown("**Top 10 municípios**")
         rank = sorted(((mun_nomes[i], v) for i, v in mun_vals.items() if v > 0), key=lambda x: x[1], reverse=True)
         df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
         st.dataframe(df_rank, width='stretch', hide_index=True)
-        st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · total {fmt(sum(v for _, v in rank))}")
+        total_mapa = sum(v for _, v in rank)
+        st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · {fmt(total_mapa)} no mapa")
+        if nao_mapeados:
+            total_nm = sum(nao_mapeados.values())
+            with st.expander(f"Códigos ainda não mapeados ({fmt(total_nm)} processos)"):
+                df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
+                st.dataframe(df_nm, width='stretch', hide_index=True)
 except Exception as e:
     st.info(f"Não foi possível carregar a malha municipal do IBGE ({e}).")
 
