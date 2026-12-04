@@ -341,13 +341,42 @@ def montar_dataframe(payload_key: str, header: list[str], rows: list[list[str]])
     return pd.DataFrame(registros), C["mun"] >= 0
 
 
+def _signed_area(ring: list[list[float]]) -> float:
+    return 0.5 * sum(
+        ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1]
+        for i in range(len(ring) - 1)
+    )
+
+
+def _fix_geojson_winding(geo: dict) -> dict:
+    """Ajusta a orientação dos anéis do GeoJSON do IBGE para o padrão D3/Plotly."""
+    for feat in geo.get("features", []):
+        geom = feat.get("geometry", {})
+        gtype = geom.get("type")
+        if gtype == "Polygon":
+            polys = [geom["coordinates"]]
+        elif gtype == "MultiPolygon":
+            polys = geom["coordinates"]
+        else:
+            continue
+        for poly in polys:
+            if poly and _signed_area(poly[0]) > 0:
+                poly[0] = list(reversed(poly[0]))
+            for hole in poly[1:]:
+                if _signed_area(hole) < 0:
+                    hole[:] = list(reversed(hole))
+    return geo
+
+
 @st.cache_data(ttl=86400, show_spinner=False)
 def carregar_malha_rn() -> tuple[dict, dict[str, str]]:
-    geo = requests.get(
-        "https://servicodados.ibge.gov.br/api/v3/malhas/estados/24"
-        "?formato=application/vnd.geo+json&intrarregiao=municipio&qualidade=intermediaria",
-        timeout=30,
-    ).json()
+    geo = _fix_geojson_winding(
+        requests.get(
+            "https://servicodados.ibge.gov.br/api/v3/malhas/estados/24"
+            "?formato=application/vnd.geo+json&intrarregiao=municipio&qualidade=intermediaria",
+            timeout=30,
+        ).json()
+    )
     muns = requests.get(
         "https://servicodados.ibge.gov.br/api/v1/localidades/estados/24/municipios",
         timeout=30,
@@ -720,7 +749,7 @@ try:
                 featureidkey="properties.codarea",
                 text=[mun_nomes[i] for i in ids],
                 hovertemplate="<b>%{text}</b><br>%{z:,} demandas<extra></extra>",
-                colorscale="Blues",
+                colorscale=[[0.0, "#eef5fc"], [0.02, "#c9e0f5"], [0.15, "#66a3da"], [0.45, "#1c5ea6"], [1.0, "#0b3f7a"]],
                 colorbar_title="Demandas",
                 marker_line_color="#ffffff",
                 marker_line_width=0.7,
