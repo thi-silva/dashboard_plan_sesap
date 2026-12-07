@@ -26,7 +26,7 @@ python -m streamlit run app.py
 
 ## 3. Mapa por município
 
-Por enquanto é um esboço com **valores ilustrativos**. O mapa passa a usar dados reais sozinho quando encontrar uma destas fontes na planilha:
+Gera informações a partir da base de dados com códigos do município contito da planilha, respeitando o padrão de estrutura dos números dos processos judciais:
 
 1. Uma coluna **`Município`** na aba Geral (respeita os filtros).
 2. Uma aba **`Demandas_Municipios`** com as colunas `Município | Quantidade`.
