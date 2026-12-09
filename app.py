@@ -536,6 +536,12 @@ if "ver_todos_tipos" not in st.session_state:
     st.session_state.ver_todos_tipos = False
 if "modo_tipo" not in st.session_state:
     st.session_state.modo_tipo = "Agrupado"
+if "filtro_cod_nao_mapeado" not in st.session_state:
+    st.session_state.filtro_cod_nao_mapeado = ""
+if "filtro_cod_escopo" not in st.session_state:
+    st.session_state.filtro_cod_escopo = ""
+if "nm_df_ver" not in st.session_state:
+    st.session_state.nm_df_ver = 0
 for _k in ("f_setor", "f_tipo"):
     _pk = f"_pending_{_k}"
     if _pk in st.session_state:
@@ -622,6 +628,9 @@ with st.sidebar:
         st.session_state["f_periodo"] = "Tudo"
         st.session_state.drill_grupo = ""
         st.session_state.ver_todos_tipos = False
+        st.session_state.filtro_cod_nao_mapeado = ""
+        st.session_state.filtro_cod_escopo = ""
+        st.session_state.nm_df_ver += 1
         st.rerun()
 
 # Aplica filtros
@@ -824,6 +833,29 @@ with col_reu:
     fig_r.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
     st.plotly_chart(fig_r, width='stretch')
 
+def _render_nao_mapeados(nao_mapeados: Counter[str], titulo: str, key: str, escopo: str) -> None:
+    if not nao_mapeados:
+        return
+    total_nm = sum(nao_mapeados.values())
+    with st.expander(f"{titulo} ({fmt(total_nm)})"):
+        st.caption("Clique em um código ou linha para filtrar os registros abaixo:")
+        df_nm = pd.DataFrame(nao_mapeados.most_common(20), columns=["Código (4 dígitos)", "Processos"])
+        ev_nm = st.dataframe(
+            df_nm,
+            width="stretch",
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key=f"{key}_{st.session_state.nm_df_ver}",
+        )
+        if ev_nm and ev_nm.selection and ev_nm.selection.get("rows"):
+            cod_clicado = str(df_nm.iloc[ev_nm.selection["rows"][0]]["Código (4 dígitos)"])
+            if cod_clicado != st.session_state.filtro_cod_nao_mapeado or escopo != st.session_state.filtro_cod_escopo:
+                st.session_state.filtro_cod_nao_mapeado = cod_clicado
+                st.session_state.filtro_cod_escopo = escopo
+                st.rerun()
+
+
 # ------------------------------------------------------------------ Mapa do RN
 st.subheader("🗺️ Demandas no Rio Grande do Norte")
 ambito_mapa = st.radio(
@@ -936,11 +968,7 @@ try:
                 rank_f.append((extra_nome, extra_qtd))
             df_rank = pd.DataFrame(rank_f, columns=["Região / Fórum", "Processos"])
             st.dataframe(df_rank, width='stretch', hide_index=True)
-            if nao_mapeados:
-                total_nm = sum(nao_mapeados.values())
-                with st.expander(f"Códigos federais não mapeados ({fmt(total_nm)})"):
-                    df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
-                    st.dataframe(df_nm, width='stretch', hide_index=True)
+            _render_nao_mapeados(nao_mapeados, "Códigos federais não mapeados", "nm_fed", "federal")
     else:
         qtd_plantao = 0
         dff_est = dff[~dff["eh_federal"]]
@@ -1012,17 +1040,32 @@ try:
             st.dataframe(df_rank, width='stretch', hide_index=True)
             total_mapa = sum(v for _, v in rank)
             st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · {fmt(total_mapa)} no mapa")
-            if nao_mapeados:
-                total_nm = sum(nao_mapeados.values())
-                with st.expander(f"Códigos estaduais não mapeados ({fmt(total_nm)})"):
-                    df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
-                    st.dataframe(df_nm, width='stretch', hide_index=True)
+            _render_nao_mapeados(nao_mapeados, "Códigos estaduais não mapeados", "nm_est", "estadual")
 except Exception as e:
     st.info(f"Não foi possível carregar a malha municipal do IBGE ({e}).")
 
 # ------------------------------------------------------------------ Tabela de registros
 st.subheader("📋 Registros")
-dff_ord = dff.sort_values(by="aut", ascending=False, na_position="last")
+dff_reg = dff
+cod_sel = st.session_state.filtro_cod_nao_mapeado
+if cod_sel:
+    if st.session_state.filtro_cod_escopo == "federal":
+        dff_reg = dff_reg[dff_reg["eh_federal"]]
+    elif st.session_state.filtro_cod_escopo == "estadual":
+        dff_reg = dff_reg[~dff_reg["eh_federal"]]
+    if cod_sel == "Sem número":
+        dff_reg = dff_reg[dff_reg["cod_comarca"] == ""]
+    else:
+        dff_reg = dff_reg[dff_reg["cod_comarca"] == cod_sel.split(" ")[0]]
+    c_msg, c_clr = st.columns([4.5, 1.3], vertical_alignment="center")
+    c_msg.info(f"🔎 Exibindo apenas os **{fmt(len(dff_reg))}** registros do código não mapeado **`{cod_sel}`**.")
+    if c_clr.button("✕ Limpar filtro de código", width="stretch"):
+        st.session_state.filtro_cod_nao_mapeado = ""
+        st.session_state.filtro_cod_escopo = ""
+        st.session_state.nm_df_ver += 1
+        st.rerun()
+
+dff_ord = dff_reg.sort_values(by="aut", ascending=False, na_position="last")
 tabela = pd.DataFrame({
     "Autuação": dff_ord["aut_raw"],
     "Nº do processo": dff_ord["proc"],
