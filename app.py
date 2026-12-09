@@ -462,6 +462,62 @@ def carregar_malha_rn() -> tuple[dict, dict[str, str]]:
     return geo, nomes
 
 
+CORES_FORUM: dict[str, tuple[str, str, str]] = {
+    "1ª a 7ª e 14ª Vara - Natal": ("#3b8c66", "#165b3c", "#ffffff"),
+    "8ª, 10ª e 13ª Vara - Mossoró": ("#4672b4", "#1d4685", "#ffffff"),
+    "9ª Vara - Caicó": ("#b25943", "#732818", "#ffffff"),
+    "11ª Vara - Assú": ("#dfa045", "#9a6210", "#0f172a"),
+    "12ª Vara - Pau dos Ferros": ("#a855f7", "#6b21a8", "#ffffff"),
+    "15ª Vara - Ceará-Mirim": ("#b4c84d", "#6e7e16", "#0f172a"),
+}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def preparar_geometria_foruns() -> dict[str, dict]:
+    """Pré-calcula IDs, borda externa e centroide de cada uma das 6 jurisdições federais."""
+    geo, mun_nomes = carregar_malha_rn()
+    feats_por_forum: dict[str, list[dict]] = {f: [] for f in REGIOES_FEDERAIS}
+    for feat in geo.get("features", []):
+        mid = feat["properties"]["codarea"]
+        nn = norm(mun_nomes.get(mid, ""))
+        f = next((k for k, mset in REGIOES_FEDERAIS.items() if nn in mset), "1ª a 7ª e 14ª Vara - Natal")
+        feats_por_forum[f].append(feat)
+
+    out: dict[str, dict] = {}
+    for forum, feats in feats_por_forum.items():
+        edge_cnt: Counter[tuple] = Counter()
+        edge_coords: dict[tuple, tuple] = {}
+        xs_all, ys_all = [], []
+        for ft in feats:
+            g = ft["geometry"]
+            polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+            for poly in polys:
+                for ring in poly:
+                    for i in range(len(ring) - 1):
+                        p1, p2 = ring[i], ring[i + 1]
+                        xs_all.append(p1[0])
+                        ys_all.append(p1[1])
+                        k1 = (round(p1[0], 4), round(p1[1], 4))
+                        k2 = (round(p2[0], 4), round(p2[1], 4))
+                        ek = (k1, k2) if k1 <= k2 else (k2, k1)
+                        edge_cnt[ek] += 1
+                        edge_coords[ek] = (p1, p2)
+        blon, blat = [], []
+        for ek, c in edge_cnt.items():
+            if c == 1:
+                p1, p2 = edge_coords[ek]
+                blon.extend([p1[0], p2[0], None])
+                blat.extend([p1[1], p2[1], None])
+        out[forum] = {
+            "ids": [ft["properties"]["codarea"] for ft in feats],
+            "blon": blon,
+            "blat": blat,
+            "cx": sum(xs_all) / len(xs_all) if xs_all else -36.6,
+            "cy": sum(ys_all) / len(ys_all) if ys_all else -5.8,
+        }
+    return out
+
+
 def contar_lista(df: pd.DataFrame, col_name: str) -> list[tuple[str, int]]:
     c: Counter[str] = Counter()
     for vals in df[col_name]:
@@ -819,23 +875,57 @@ try:
 
         col_mapa, col_rank = st.columns([2.2, 1])
         with col_mapa:
-            ids = list(mun_nomes.keys())
-            fig_map = go.Figure(
-                go.Choropleth(
-                    geojson=geo_rn,
-                    locations=ids,
-                    z=[mun_vals[i] for i in ids],
-                    featureidkey="properties.codarea",
-                    text=[f"{mun_nomes[i]}<br>Região: {mun_para_forum[i]}" for i in ids],
-                    hovertemplate="<b>%{text}</b><br>%{z:,} processos federais<extra></extra>",
-                    colorscale=[[0.0, "#eef5fc"], [0.02, "#c9e0f5"], [0.25, "#66a3da"], [0.6, "#1c5ea6"], [1.0, "#0b3f7a"]],
-                    colorbar_title="Demandas",
-                    marker_line_color="#ffffff",
-                    marker_line_width=0.6,
+            geom_foruns = preparar_geometria_foruns()
+            fig_map = go.Figure()
+            for forum, gdata in geom_foruns.items():
+                fill_c, line_c, txt_c = CORES_FORUM[forum]
+                ids_f = gdata["ids"]
+                qtd_f = forum_vals[forum]
+                fig_map.add_trace(
+                    go.Choropleth(
+                        geojson=geo_rn,
+                        locations=ids_f,
+                        z=[qtd_f] * len(ids_f),
+                        featureidkey="properties.codarea",
+                        colorscale=[[0, fill_c], [1, fill_c]],
+                        showscale=False,
+                        name=forum,
+                        text=[f"{mun_nomes[i]}<br>{forum}" for i in ids_f],
+                        hovertemplate="<b>%{text}</b><br>%{z:,} processos federais<extra></extra>",
+                        marker_line_color="rgba(255,255,255,0.45)",
+                        marker_line_width=0.5,
+                    )
                 )
-            )
+                fig_map.add_trace(
+                    go.Scattergeo(
+                        lon=gdata["blon"],
+                        lat=gdata["blat"],
+                        mode="lines",
+                        showlegend=False,
+                        hoverinfo="skip",
+                        line=dict(width=2.6, color=line_c),
+                    )
+                )
+                sede = forum.split(" - ", 1)[-1]
+                rotulo = f"<b>{sede}</b><br>{fmt(qtd_f)} proc." if total_fed_mapa > 0 else f"<b>{sede}</b>"
+                fig_map.add_trace(
+                    go.Scattergeo(
+                        lon=[gdata["cx"]],
+                        lat=[gdata["cy"]],
+                        mode="text",
+                        showlegend=False,
+                        hoverinfo="skip",
+                        text=[rotulo],
+                        textfont=dict(size=11, color=txt_c),
+                    )
+                )
             fig_map.update_geos(fitbounds="locations", visible=False)
-            fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
+            fig_map.update_layout(
+                height=500,
+                margin=dict(l=0, r=0, t=0, b=0),
+                paper_bgcolor="rgba(0,0,0,0)",
+                legend=dict(orientation="h", y=-0.04, font=dict(size=11)),
+            )
             st.plotly_chart(fig_map, width='stretch')
 
         with col_rank:
