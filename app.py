@@ -49,61 +49,64 @@ SETOR_TIPOS_PERMITIDOS = {
     "UNICAT": {"05 – Medicamentos", "22 – Insumos", "19 – Nutrição"},
 }
 
-# Competência territorial das 6 Subseções Judiciárias (Fóruns Federais) da JFRN
+# Competência territorial das 6 Subseções Judiciárias (Jurisdições Federais) da JFRN
 REGIOES_FEDERAIS: dict[str, set[str]] = {
-    "Fórum de Mossoró": {
+    "1ª a 7ª e 14ª Vara - Natal": {
+        "AREZ", "BAIA FORMOSA", "BARCELONA", "BOM JESUS", "BREJINHO",
+        "CAICARA DO RIO DO VENTO", "CAMPO REDONDO", "CANGUARETAMA",
+        "CORONEL EZEQUIEL", "ESPIRITO SANTO", "EXTREMOZ", "GOIANINHA",
+        "JACANA", "JANUARIO CICCO", "JAPI", "JUNDIA", "LAGOA D'ANTA",
+        "LAGOA DE PEDRAS", "LAGOA DE VELHOS", "LAGOA SALGADA", "LAJES PINTADAS",
+        "MACAIBA", "MONTANHAS", "MONTE ALEGRE", "MONTE DAS GAMELEIRAS",
+        "NATAL", "NISIA FLORESTA", "NOVA CRUZ", "PARNAMIRIM", "PASSA E FICA",
+        "PASSAGEM", "PEDRO VELHO", "SERRA CAIADA", "RIACHUELO", "RUY BARBOSA",
+        "SANTA CRUZ", "SANTA MARIA", "SANTO ANTONIO", "SAO BENTO DO TRAIRI",
+        "SAO GONCALO DO AMARANTE", "SAO JOSE DE MIPIBU",
+        "SAO JOSE DO CAMPESTRE", "SAO PAULO DO POTENGI", "SAO PEDRO",
+        "SAO TOME", "SENADOR ELOI DE SOUZA", "SENADOR GEORGINO AVELINO",
+        "SERRA DE SAO BENTO", "SERRINHA", "SITIO NOVO", "TANGARA",
+        "TIBAU DO SUL", "VARZEA", "VERA CRUZ", "VILA FLOR",
+    },
+    "8ª, 10ª e 13ª Vara - Mossoró": {
         "APODI", "AREIA BRANCA", "BARAUNA", "CARAUBAS", "FELIPE GUERRA",
         "GOVERNADOR DIX-SEPT ROSADO", "GROSSOS", "JANDUIS", "MOSSORO",
         "PORTO DO MANGUE", "SERRA DO MEL", "TIBAU", "UPANEMA",
     },
-    "Fórum de Pau dos Ferros": {
-        "ALEXANDRIA", "ALMINO AFONSO", "ANTONIO MARTINS", "CORONEL JOAO PESSOA",
-        "DOUTOR SEVERIANO", "ENCANTO", "FRANCISCO DANTAS", "FRUTUOSO GOMES",
-        "ITAU", "JOSE DA PENHA", "JOAO DIAS", "LUCRECIA", "LUIS GOMES",
-        "MAJOR SALES", "MARCELINO VIEIRA", "MARTINS", "MESSIAS TARGINO",
-        "OLHO D'AGUA DO BORGES", "PARANA", "PATU", "PAU DOS FERROS", "PILOES",
-        "PORTALEGRE", "RAFAEL FERNANDES", "RAFAEL GODEIRO", "RIACHO DA CRUZ",
-        "RIACHO DE SANTANA", "RODOLFO FERNANDES", "SAO FRANCISCO DO OESTE",
-        "SAO MIGUEL", "SERRINHA DOS PINTOS", "SEVERIANO MELO",
-        "TABOLEIRO GRANDE", "TENENTE ANANIAS", "UMARIZAL", "VENHA-VER",
-        "VICOSA", "AGUA NOVA",
-    },
-    "Fórum de Assu": {
-        "AFONSO BEZERRA", "ALTO DO RODRIGUES", "ANGICOS", "ASSU",
-        "CAICARA DO RIO DO VENTO", "CAMPO GRANDE", "CARNAUBAIS",
-        "FERNANDO PEDROZA", "GALINHOS", "GUAMARE", "IPANGUACU", "ITAJA",
-        "JANDAIRA", "LAJES", "MACAU", "PARAU", "PEDRA PRETA", "PEDRO AVELINO",
-        "PENDENCIAS", "SANTANA DO MATOS", "SAO RAFAEL", "TRIUNFO POTIGUAR",
-    },
-    "Fórum de Caicó": {
-        "ACARI", "BODO", "CAICO", "CARNAUBA DOS DANTAS", "CERRO CORA",
-        "CRUZETA", "CURRAIS NOVOS", "EQUADOR", "FLORANIA", "IPUEIRA",
+    "9ª Vara - Caicó": {
+        "ACARI", "CAICO", "CARNAUBA DOS DANTAS", "CERRO CORA", "CRUZETA",
+        "CURRAIS NOVOS", "EQUADOR", "FLORANIA", "IPUEIRA",
         "JARDIM DE PIRANHAS", "JARDIM DO SERIDO", "JUCURUTU", "LAGOA NOVA",
-        "OURO BRANCO", "PARELHAS", "SANTANA DO SERIDO", "SERRA NEGRA DO NORTE",
-        "SAO FERNANDO", "SAO JOSE DO SERIDO", "SAO JOAO DO SABUGI",
-        "SAO VICENTE", "TENENTE LAURENTINO CRUZ", "TIMBAUBA DOS BATISTAS",
+        "OURO BRANCO", "PARELHAS", "SANTANA DO SERIDO", "SAO FERNANDO",
+        "SAO JOAO DO SABUGI", "SAO JOSE DO SERIDO", "SAO VICENTE",
+        "SERRA NEGRA DO NORTE", "TENENTE LAURENTINO CRUZ",
+        "TIMBAUBA DOS BATISTAS",
     },
-    "Fórum de Ceará-Mirim": {
+    "11ª Vara - Assú": {
+        "ASSU", "AFONSO BEZERRA", "ALTO DO RODRIGUES", "ANGICOS",
+        "CAMPO GRANDE", "BODO", "CARNAUBAIS", "FERNANDO PEDROZA", "GALINHOS",
+        "GUAMARE", "IPANGUACU", "ITAJA", "LAJES", "MACAU", "PARAU",
+        "PEDRO AVELINO", "PENDENCIAS", "SANTANA DO MATOS", "SAO RAFAEL",
+        "TRIUNFO POTIGUAR",
+    },
+    "12ª Vara - Pau dos Ferros": {
+        "AGUA NOVA", "ALEXANDRIA", "ALMINO AFONSO", "ANTONIO MARTINS",
+        "CORONEL JOAO PESSOA", "DOUTOR SEVERIANO", "ENCANTO",
+        "FRANCISCO DANTAS", "FRUTUOSO GOMES", "ITAU", "JOAO DIAS",
+        "JOSE DA PENHA", "LUCRECIA", "LUIS GOMES", "MAJOR SALES",
+        "MARCELINO VIEIRA", "MARTINS", "MESSIAS TARGINO",
+        "OLHO D'AGUA DO BORGES", "PARANA", "PATU", "PAU DOS FERROS",
+        "PILOES", "PORTALEGRE", "RAFAEL FERNANDES", "RAFAEL GODEIRO",
+        "RIACHO DA CRUZ", "RIACHO DE SANTANA", "RODOLFO FERNANDES",
+        "SAO FRANCISCO DO OESTE", "SAO MIGUEL", "SERRINHA DOS PINTOS",
+        "SEVERIANO MELO", "TABOLEIRO GRANDE", "TENENTE ANANIAS",
+        "UMARIZAL", "VENHA-VER", "VICOSA",
+    },
+    "15ª Vara - Ceará-Mirim": {
         "BENTO FERNANDES", "CAICARA DO NORTE", "CEARA-MIRIM", "IELMO MARINHO",
-        "JARDIM DE ANGICOS", "JOAO CAMARA", "MAXARANGUAPE", "PARAZINHO",
-        "PEDRA GRANDE", "POCO BRANCO", "PUREZA", "RIO DO FOGO",
-        "SAO BENTO DO NORTE", "SAO MIGUEL DO GOSTOSO", "TAIPU", "TOUROS",
-    },
-    "Fórum de Natal": {
-        "AREZ", "BARCELONA", "BAIA FORMOSA", "BOM JESUS", "BREJINHO",
-        "CAMPO REDONDO", "CANGUARETAMA", "CORONEL EZEQUIEL", "ESPIRITO SANTO",
-        "EXTREMOZ", "GOIANINHA", "JANUARIO CICCO", "JAPI", "JACANA", "JUNDIA",
-        "LAGOA SALGADA", "LAGOA D'ANTA", "LAGOA DE PEDRAS", "LAGOA DE VELHOS",
-        "LAJES PINTADAS", "MACAIBA", "MONTANHAS", "MONTE ALEGRE",
-        "MONTE DAS GAMELEIRAS", "NATAL", "NOVA CRUZ", "NISIA FLORESTA",
-        "PARNAMIRIM", "PASSA E FICA", "PASSAGEM", "PEDRO VELHO", "RIACHUELO",
-        "RUY BARBOSA", "SANTA CRUZ", "SANTA MARIA", "SANTO ANTONIO",
-        "SENADOR ELOI DE SOUZA", "SENADOR GEORGINO AVELINO", "SERRA CAIADA",
-        "SERRA DE SAO BENTO", "SERRINHA", "SITIO NOVO", "SAO BENTO DO TRAIRI",
-        "SAO GONCALO DO AMARANTE", "SAO JOSE DE MIPIBU",
-        "SAO JOSE DO CAMPESTRE", "SAO PAULO DO POTENGI", "SAO PEDRO",
-        "SAO TOME", "TANGARA", "TIBAU DO SUL", "VERA CRUZ", "VILA FLOR",
-        "VARZEA",
+        "JANDAIRA", "JARDIM DE ANGICOS", "JOAO CAMARA", "MAXARANGUAPE",
+        "PARAZINHO", "PEDRA GRANDE", "PEDRA PRETA", "POCO BRANCO", "PUREZA",
+        "RIO DO FOGO", "SAO BENTO DO NORTE", "SAO MIGUEL DO GOSTOSO",
+        "TAIPU", "TOUROS",
     },
 }
 
@@ -209,16 +212,16 @@ def extrair_cod_processo(proc: str) -> str:
 
 
 def resolver_forum_federal(nome: str) -> str | None:
-    """Mapeia o texto da aba cod_municipios (ex.: 'Natal' ou 'Fórum de Natal') para um dos 6 fóruns federais."""
+    """Mapeia o texto da aba cod_municipios (ex.: 'Natal', 'Fórum de Natal' ou '11ª Vara - Assú') para uma das 6 jurisdições."""
     n = norm(nome)
     for prefix in ("FORUM DE ", "FORUM ", "SUBSECAO DE ", "SUBSECAO JUDICIARIA DE "):
         if n.startswith(prefix):
             n = n[len(prefix):].strip()
-    if n in ("ACU", "ASSU"):
-        return "Fórum de Assu"
+    if n in ("ACU", "ASSU") or "ASSU" in n:
+        return "11ª Vara - Assú"
     for forum in REGIOES_FEDERAIS:
-        alvo = norm(forum).replace("FORUM DE ", "")
-        if n == alvo or n in alvo:
+        sede = norm(forum.split(" - ", 1)[-1])
+        if n == norm(forum) or n == sede or sede in n:
             return forum
     return None
 
@@ -799,7 +802,7 @@ try:
         mun_para_forum: dict[str, str] = {}
         for mid, nome in mun_nomes.items():
             nn = norm(nome)
-            forum_achado = next((f for f, mset in REGIOES_FEDERAIS.items() if nn in mset), "Fórum de Natal")
+            forum_achado = next((f for f, mset in REGIOES_FEDERAIS.items() if nn in mset), "1ª a 7ª e 14ª Vara - Natal")
             mun_para_forum[mid] = forum_achado
             mun_vals[mid] = forum_vals[forum_achado]
 
@@ -837,7 +840,7 @@ try:
 
         with col_rank:
             st.metric("⚖️ Processos Federais (.4.05.)", fmt(len(dff_fed)), f"{(len(dff_fed) / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None)
-            st.markdown("**Demandas por Fórum Federal**")
+            st.markdown("**Demandas por Jurisdição Federal**")
             rank_f = sorted(forum_vals.items(), key=lambda x: x[1], reverse=True)
             for extra_nome, extra_qtd in outros_fed.most_common():
                 rank_f.append((extra_nome, extra_qtd))
