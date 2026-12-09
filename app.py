@@ -49,6 +49,64 @@ SETOR_TIPOS_PERMITIDOS = {
     "UNICAT": {"05 – Medicamentos", "22 – Insumos", "19 – Nutrição"},
 }
 
+# Competência territorial das 6 Subseções Judiciárias (Fóruns Federais) da JFRN
+REGIOES_FEDERAIS: dict[str, set[str]] = {
+    "Fórum de Mossoró": {
+        "APODI", "AREIA BRANCA", "BARAUNA", "CARAUBAS", "FELIPE GUERRA",
+        "GOVERNADOR DIX-SEPT ROSADO", "GROSSOS", "JANDUIS", "MOSSORO",
+        "PORTO DO MANGUE", "SERRA DO MEL", "TIBAU", "UPANEMA",
+    },
+    "Fórum de Pau dos Ferros": {
+        "ALEXANDRIA", "ALMINO AFONSO", "ANTONIO MARTINS", "CORONEL JOAO PESSOA",
+        "DOUTOR SEVERIANO", "ENCANTO", "FRANCISCO DANTAS", "FRUTUOSO GOMES",
+        "ITAU", "JOSE DA PENHA", "JOAO DIAS", "LUCRECIA", "LUIS GOMES",
+        "MAJOR SALES", "MARCELINO VIEIRA", "MARTINS", "MESSIAS TARGINO",
+        "OLHO D'AGUA DO BORGES", "PARANA", "PATU", "PAU DOS FERROS", "PILOES",
+        "PORTALEGRE", "RAFAEL FERNANDES", "RAFAEL GODEIRO", "RIACHO DA CRUZ",
+        "RIACHO DE SANTANA", "RODOLFO FERNANDES", "SAO FRANCISCO DO OESTE",
+        "SAO MIGUEL", "SERRINHA DOS PINTOS", "SEVERIANO MELO",
+        "TABOLEIRO GRANDE", "TENENTE ANANIAS", "UMARIZAL", "VENHA-VER",
+        "VICOSA", "AGUA NOVA",
+    },
+    "Fórum de Assu": {
+        "AFONSO BEZERRA", "ALTO DO RODRIGUES", "ANGICOS", "ASSU",
+        "CAICARA DO RIO DO VENTO", "CAMPO GRANDE", "CARNAUBAIS",
+        "FERNANDO PEDROZA", "GALINHOS", "GUAMARE", "IPANGUACU", "ITAJA",
+        "JANDAIRA", "LAJES", "MACAU", "PARAU", "PEDRA PRETA", "PEDRO AVELINO",
+        "PENDENCIAS", "SANTANA DO MATOS", "SAO RAFAEL", "TRIUNFO POTIGUAR",
+    },
+    "Fórum de Caicó": {
+        "ACARI", "BODO", "CAICO", "CARNAUBA DOS DANTAS", "CERRO CORA",
+        "CRUZETA", "CURRAIS NOVOS", "EQUADOR", "FLORANIA", "IPUEIRA",
+        "JARDIM DE PIRANHAS", "JARDIM DO SERIDO", "JUCURUTU", "LAGOA NOVA",
+        "OURO BRANCO", "PARELHAS", "SANTANA DO SERIDO", "SERRA NEGRA DO NORTE",
+        "SAO FERNANDO", "SAO JOSE DO SERIDO", "SAO JOAO DO SABUGI",
+        "SAO VICENTE", "TENENTE LAURENTINO CRUZ", "TIMBAUBA DOS BATISTAS",
+    },
+    "Fórum de Ceará-Mirim": {
+        "BENTO FERNANDES", "CAICARA DO NORTE", "CEARA-MIRIM", "IELMO MARINHO",
+        "JARDIM DE ANGICOS", "JOAO CAMARA", "MAXARANGUAPE", "PARAZINHO",
+        "PEDRA GRANDE", "POCO BRANCO", "PUREZA", "RIO DO FOGO",
+        "SAO BENTO DO NORTE", "SAO MIGUEL DO GOSTOSO", "TAIPU", "TOUROS",
+    },
+    "Fórum de Natal": {
+        "AREZ", "BARCELONA", "BAIA FORMOSA", "BOM JESUS", "BREJINHO",
+        "CAMPO REDONDO", "CANGUARETAMA", "CORONEL EZEQUIEL", "ESPIRITO SANTO",
+        "EXTREMOZ", "GOIANINHA", "JANUARIO CICCO", "JAPI", "JACANA", "JUNDIA",
+        "LAGOA SALGADA", "LAGOA D'ANTA", "LAGOA DE PEDRAS", "LAGOA DE VELHOS",
+        "LAJES PINTADAS", "MACAIBA", "MONTANHAS", "MONTE ALEGRE",
+        "MONTE DAS GAMELEIRAS", "NATAL", "NOVA CRUZ", "NISIA FLORESTA",
+        "PARNAMIRIM", "PASSA E FICA", "PASSAGEM", "PEDRO VELHO", "RIACHUELO",
+        "RUY BARBOSA", "SANTA CRUZ", "SANTA MARIA", "SANTO ANTONIO",
+        "SENADOR ELOI DE SOUZA", "SENADOR GEORGINO AVELINO", "SERRA CAIADA",
+        "SERRA DE SAO BENTO", "SERRINHA", "SITIO NOVO", "SAO BENTO DO TRAIRI",
+        "SAO GONCALO DO AMARANTE", "SAO JOSE DE MIPIBU",
+        "SAO JOSE DO CAMPESTRE", "SAO PAULO DO POTENGI", "SAO PEDRO",
+        "SAO TOME", "TANGARA", "TIBAU DO SUL", "VERA CRUZ", "VILA FLOR",
+        "VARZEA",
+    },
+}
+
 st.set_page_config(
     page_title="Painel de Demandas Judiciais – SESAP/RN",
     page_icon=str(FAVICON_FILE) if FAVICON_FILE.exists() else "📊",
@@ -148,6 +206,21 @@ def extrair_cod_processo(proc: str) -> str:
     primeiro = str(proc or "").split(";")[0].strip()
     m = re.search(r"(\d{4})\s*$", primeiro)
     return m.group(1) if m else ""
+
+
+def resolver_forum_federal(nome: str) -> str | None:
+    """Mapeia o texto da aba cod_municipios (ex.: 'Natal' ou 'Fórum de Natal') para um dos 6 fóruns federais."""
+    n = norm(nome)
+    for prefix in ("FORUM DE ", "FORUM ", "SUBSECAO DE ", "SUBSECAO JUDICIARIA DE "):
+        if n.startswith(prefix):
+            n = n[len(prefix):].strip()
+    if n in ("ACU", "ASSU"):
+        return "Fórum de Assu"
+    for forum in REGIOES_FEDERAIS:
+        alvo = norm(forum).replace("FORUM DE ", "")
+        if n == alvo or n in alvo:
+            return forum
+    return None
 
 
 # ------------------------------------------------------------------ leitura de dados
@@ -336,6 +409,7 @@ def montar_dataframe(payload_key: str, header: list[str], rows: list[list[str]])
             "obs": obs,
             "mun": mun,
             "cod_comarca": extrair_cod_processo(proc),
+            "eh_federal": ".4.05." in proc,
             "busca": norm(" ".join([proc, sei, obs, obj_raw, dest_raw, reu_raw, mun])),
         })
     return pd.DataFrame(registros), C["mun"] >= 0
@@ -692,88 +766,164 @@ with col_reu:
     st.plotly_chart(fig_r, width='stretch')
 
 # ------------------------------------------------------------------ Mapa do RN
-st.subheader("🗺️ Demandas por município – Rio Grande do Norte")
+st.subheader("🗺️ Demandas no Rio Grande do Norte")
+ambito_mapa = st.radio(
+    "Âmbito do mapa",
+    ["Estadual (por Município)", "Federal (por Região / Fórum)"],
+    horizontal=True,
+    label_visibility="collapsed",
+    key="ambito_mapa",
+)
 try:
     geo_rn, mun_nomes = carregar_malha_rn()
     por_nome = {norm(nome): mid for mid, nome in mun_nomes.items()}
     mun_vals: dict[str, int] = {mid: 0 for mid in mun_nomes}
     cod_map: dict[str, str] = payload.get("cod_municipios") or {}
-    qtd_plantao = 0
     nao_mapeados: Counter[str] = Counter()
 
-    if tem_municipio:
-        for m in dff["mun"]:
-            mid = por_nome.get(norm(m))
-            if mid:
-                mun_vals[mid] += 1
-        st.success('Dados reais: contagem de processos por município (coluna "Município"), respeitando os filtros.')
-    elif cod_map:
-        for cod in dff["cod_comarca"]:
-            nome_mun = cod_map.get(cod)
-            if not nome_mun:
+    if ambito_mapa.startswith("Federal"):
+        dff_fed = dff[dff["eh_federal"]]
+        forum_vals: dict[str, int] = {f: 0 for f in REGIOES_FEDERAIS}
+        outros_fed: Counter[str] = Counter()
+        for cod in dff_fed["cod_comarca"]:
+            nome_cod = cod_map.get(cod)
+            if not nome_cod:
                 nao_mapeados[cod or "Sem número"] += 1
                 continue
-            if norm(nome_mun).startswith("PLANTAO"):
-                qtd_plantao += 1
+            forum = resolver_forum_federal(nome_cod)
+            if forum:
+                forum_vals[forum] += 1
             else:
-                mid = por_nome.get(norm(nome_mun))
+                outros_fed[f"{nome_cod} ({cod})"] += 1
+
+        mun_para_forum: dict[str, str] = {}
+        for mid, nome in mun_nomes.items():
+            nn = norm(nome)
+            forum_achado = next((f for f, mset in REGIOES_FEDERAIS.items() if nn in mset), "Fórum de Natal")
+            mun_para_forum[mid] = forum_achado
+            mun_vals[mid] = forum_vals[forum_achado]
+
+        total_fed_mapa = sum(forum_vals.values())
+        if total_fed_mapa > 0:
+            st.success(
+                f"Dados federais (`.4.05.`): {fmt(total_fed_mapa)} processos mapeados em regiões pela aba **`cod_municipios`**, respeitando os filtros."
+            )
+        else:
+            st.info(
+                f"Existem **{fmt(len(dff_fed))}** processos federais (`.4.05.`) neste recorte. "
+                "Adicione os códigos federais (ex.: `8400`, `8401`, `8402`, `8403`, `8404`, `8405`) na aba **`cod_municipios`** e clique em **⟳ Atualizar dados**."
+            )
+
+        col_mapa, col_rank = st.columns([2.2, 1])
+        with col_mapa:
+            ids = list(mun_nomes.keys())
+            fig_map = go.Figure(
+                go.Choropleth(
+                    geojson=geo_rn,
+                    locations=ids,
+                    z=[mun_vals[i] for i in ids],
+                    featureidkey="properties.codarea",
+                    text=[f"{mun_nomes[i]}<br>Região: {mun_para_forum[i]}" for i in ids],
+                    hovertemplate="<b>%{text}</b><br>%{z:,} processos federais<extra></extra>",
+                    colorscale=[[0.0, "#eef5fc"], [0.02, "#c9e0f5"], [0.25, "#66a3da"], [0.6, "#1c5ea6"], [1.0, "#0b3f7a"]],
+                    colorbar_title="Demandas",
+                    marker_line_color="#ffffff",
+                    marker_line_width=0.6,
+                )
+            )
+            fig_map.update_geos(fitbounds="locations", visible=False)
+            fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
+            st.plotly_chart(fig_map, width='stretch')
+
+        with col_rank:
+            st.metric("⚖️ Processos Federais (.4.05.)", fmt(len(dff_fed)), f"{(len(dff_fed) / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None)
+            st.markdown("**Demandas por Fórum Federal**")
+            rank_f = sorted(forum_vals.items(), key=lambda x: x[1], reverse=True)
+            for extra_nome, extra_qtd in outros_fed.most_common():
+                rank_f.append((extra_nome, extra_qtd))
+            df_rank = pd.DataFrame(rank_f, columns=["Região / Fórum", "Processos"])
+            st.dataframe(df_rank, width='stretch', hide_index=True)
+            if nao_mapeados:
+                total_nm = sum(nao_mapeados.values())
+                with st.expander(f"Códigos federais não mapeados ({fmt(total_nm)})"):
+                    df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
+                    st.dataframe(df_nm, width='stretch', hide_index=True)
+    else:
+        qtd_plantao = 0
+        dff_est = dff[~dff["eh_federal"]]
+        if tem_municipio:
+            for m in dff_est["mun"]:
+                mid = por_nome.get(norm(m))
                 if mid:
                     mun_vals[mid] += 1
+            st.success('Dados reais: contagem de processos por município (coluna "Município"), respeitando os filtros.')
+        elif cod_map:
+            for cod in dff_est["cod_comarca"]:
+                nome_mun = cod_map.get(cod)
+                if not nome_mun:
+                    nao_mapeados[cod or "Sem número"] += 1
+                    continue
+                if norm(nome_mun).startswith("PLANTAO"):
+                    qtd_plantao += 1
                 else:
-                    nao_mapeados[f"{cod} ({nome_mun})"] += 1
-        st.success(
-            f'Dados reais: mapeamento dos 4 dígitos finais do nº do processo pela aba **`cod_municipios`** '
-            f'({len(cod_map)} códigos configurados), respeitando os filtros.'
-        )
-    elif payload.get("municipios"):
-        for item in payload["municipios"]:
-            mid = por_nome.get(norm(item["nome"]))
-            if mid:
-                mun_vals[mid] += int(round(item["quantidade"]))
-        st.success('Dados reais da aba "Demandas_Municipios".')
-    else:
-        peso = {"2408102": 60, "2408003": 25, "2403251": 22, "2412005": 10, "2402006": 9, "2407104": 7, "2405801": 6, "2410009": 5, "2411205": 5, "2414407": 4}
-        for mid in mun_nomes:
-            h = ((int(mid) * 9301 + 49297) % 233280) / 233280
-            mun_vals[mid] = round(h * 40 + peso.get(mid, 0) * 12)
-        st.warning('**Esboço:** os valores do mapa são **ilustrativos**. Quando a planilha tiver a aba **`cod_municipios`** ou uma coluna **"Município"**, o mapa passa a usar os dados reais automaticamente.')
-
-    col_mapa, col_rank = st.columns([2.2, 1])
-    with col_mapa:
-        ids = list(mun_nomes.keys())
-        fig_map = go.Figure(
-            go.Choropleth(
-                geojson=geo_rn,
-                locations=ids,
-                z=[mun_vals[i] for i in ids],
-                featureidkey="properties.codarea",
-                text=[mun_nomes[i] for i in ids],
-                hovertemplate="<b>%{text}</b><br>%{z:,} demandas<extra></extra>",
-                colorscale=[[0.0, "#eef5fc"], [0.02, "#c9e0f5"], [0.15, "#66a3da"], [0.45, "#1c5ea6"], [1.0, "#0b3f7a"]],
-                colorbar_title="Demandas",
-                marker_line_color="#ffffff",
-                marker_line_width=0.7,
+                    mid = por_nome.get(norm(nome_mun))
+                    if mid:
+                        mun_vals[mid] += 1
+                    else:
+                        nao_mapeados[f"{cod} ({nome_mun})"] += 1
+            st.success(
+                f'Dados reais (Estaduais): mapeamento dos 4 dígitos finais pela aba **`cod_municipios`** '
+                f'({len(cod_map)} códigos configurados), respeitando os filtros.'
             )
-        )
-        fig_map.update_geos(fitbounds="locations", visible=False)
-        fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig_map, width='stretch')
+        elif payload.get("municipios"):
+            for item in payload["municipios"]:
+                mid = por_nome.get(norm(item["nome"]))
+                if mid:
+                    mun_vals[mid] += int(round(item["quantidade"]))
+            st.success('Dados reais da aba "Demandas_Municipios".')
+        else:
+            peso = {"2408102": 60, "2408003": 25, "2403251": 22, "2412005": 10, "2402006": 9, "2407104": 7, "2405801": 6, "2410009": 5, "2411205": 5, "2414407": 4}
+            for mid in mun_nomes:
+                h = ((int(mid) * 9301 + 49297) % 233280) / 233280
+                mun_vals[mid] = round(h * 40 + peso.get(mid, 0) * 12)
+            st.warning('**Esboço:** os valores do mapa são **ilustrativos**. Quando a planilha tiver a aba **`cod_municipios`** ou uma coluna **"Município"**, o mapa passa a usar os dados reais automaticamente.')
 
-    with col_rank:
-        if cod_map:
-            pct_pl = f"{(qtd_plantao / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None
-            st.metric("⚖️ Plantão Judiciário (5300)", fmt(qtd_plantao), pct_pl)
-        st.markdown("**Top 10 municípios**")
-        rank = sorted(((mun_nomes[i], v) for i, v in mun_vals.items() if v > 0), key=lambda x: x[1], reverse=True)
-        df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
-        st.dataframe(df_rank, width='stretch', hide_index=True)
-        total_mapa = sum(v for _, v in rank)
-        st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · {fmt(total_mapa)} no mapa")
-        if nao_mapeados:
-            total_nm = sum(nao_mapeados.values())
-            with st.expander(f"Códigos ainda não mapeados ({fmt(total_nm)} processos)"):
-                df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
-                st.dataframe(df_nm, width='stretch', hide_index=True)
+        col_mapa, col_rank = st.columns([2.2, 1])
+        with col_mapa:
+            ids = list(mun_nomes.keys())
+            fig_map = go.Figure(
+                go.Choropleth(
+                    geojson=geo_rn,
+                    locations=ids,
+                    z=[mun_vals[i] for i in ids],
+                    featureidkey="properties.codarea",
+                    text=[mun_nomes[i] for i in ids],
+                    hovertemplate="<b>%{text}</b><br>%{z:,} demandas<extra></extra>",
+                    colorscale=[[0.0, "#eef5fc"], [0.02, "#c9e0f5"], [0.15, "#66a3da"], [0.45, "#1c5ea6"], [1.0, "#0b3f7a"]],
+                    colorbar_title="Demandas",
+                    marker_line_color="#ffffff",
+                    marker_line_width=0.7,
+                )
+            )
+            fig_map.update_geos(fitbounds="locations", visible=False)
+            fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
+            st.plotly_chart(fig_map, width='stretch')
+
+        with col_rank:
+            if cod_map:
+                pct_pl = f"{(qtd_plantao / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None
+                st.metric("⚖️ Plantão Judiciário (5300)", fmt(qtd_plantao), pct_pl)
+            st.markdown("**Top 10 municípios**")
+            rank = sorted(((mun_nomes[i], v) for i, v in mun_vals.items() if v > 0), key=lambda x: x[1], reverse=True)
+            df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
+            st.dataframe(df_rank, width='stretch', hide_index=True)
+            total_mapa = sum(v for _, v in rank)
+            st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · {fmt(total_mapa)} no mapa")
+            if nao_mapeados:
+                total_nm = sum(nao_mapeados.values())
+                with st.expander(f"Códigos estaduais não mapeados ({fmt(total_nm)})"):
+                    df_nm = pd.DataFrame(nao_mapeados.most_common(12), columns=["Código (4 dígitos)", "Processos"])
+                    st.dataframe(df_nm, width='stretch', hide_index=True)
 except Exception as e:
     st.info(f"Não foi possível carregar a malha municipal do IBGE ({e}).")
 
