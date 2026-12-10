@@ -897,7 +897,7 @@ try:
         total_fed_mapa = sum(forum_vals.values())
         if total_fed_mapa > 0:
             st.success(
-                f"Dados federais (`.4.05.`): {fmt(total_fed_mapa)} processos mapeados em regiões pela aba **`cod_municipios`**, respeitando os filtros."
+                f"Dados federais: {fmt(total_fed_mapa)} processos mapeados em regiões pela aba **`cod_municipios`**, respeitando os filtros."
             )
         else:
             st.info(
@@ -961,7 +961,7 @@ try:
             st.plotly_chart(fig_map, width='stretch')
 
         with col_rank:
-            st.metric("⚖️ Processos Federais (.4.05.)", fmt(len(dff_fed)), f"{(len(dff_fed) / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None)
+            st.metric("⚖️ Processos Federais", fmt(len(dff_fed)), f"{(len(dff_fed) / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None)
             st.markdown("**Demandas por Jurisdição Federal**")
             rank_f = sorted(forum_vals.items(), key=lambda x: x[1], reverse=True)
             for extra_nome, extra_qtd in outros_fed.most_common():
