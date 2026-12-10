@@ -548,6 +548,10 @@ if "forum_sel" not in st.session_state:
     st.session_state.forum_sel = ""
 if "mapa_sel_ver" not in st.session_state:
     st.session_state.mapa_sel_ver = 0
+if "det_drill_grupo" not in st.session_state:
+    st.session_state.det_drill_grupo = ""
+if "det_drill_ver" not in st.session_state:
+    st.session_state.det_drill_ver = 0
 for _k in ("f_setor", "f_tipo"):
     _pk = f"_pending_{_k}"
     if _pk in st.session_state:
@@ -638,6 +642,7 @@ with st.sidebar:
         st.session_state.filtro_cod_escopo = ""
         st.session_state.mun_sel = ""
         st.session_state.forum_sel = ""
+        st.session_state.det_drill_grupo = ""
         st.session_state.nm_df_ver += 1
         st.session_state.mapa_sel_ver += 1
         st.rerun()
@@ -844,11 +849,18 @@ with col_reu:
 
 def _render_detalhe_territorio(titulo: str, dff_sub: pd.DataFrame, key_prefix: str) -> None:
     """Exibe os tipos de demanda e setores mais frequentes para o município/região selecionado."""
-    c_tit, c_btn = st.columns([4.5, 1.3], vertical_alignment="center")
-    c_tit.markdown(f"#### {titulo} · `{fmt(len(dff_sub))}` processos")
+    c_tit, c_back, c_btn = st.columns([3.8, 1.3, 1.2], vertical_alignment="center")
+    drill_g = st.session_state.det_drill_grupo
+    sub_tit = f"{titulo} › {drill_g}" if drill_g else titulo
+    c_tit.markdown(f"#### {sub_tit} · `{fmt(len(dff_sub))}` processos")
+    if drill_g and c_back.button("‹ Voltar às categorias", key=f"{key_prefix}_voltar", width="stretch"):
+        st.session_state.det_drill_grupo = ""
+        st.session_state.det_drill_ver += 1
+        st.rerun()
     if c_btn.button("✕ Fechar detalhe", key=f"{key_prefix}_fechar", width="stretch"):
         st.session_state.mun_sel = ""
         st.session_state.forum_sel = ""
+        st.session_state.det_drill_grupo = ""
         st.session_state.mapa_sel_ver += 1
         st.rerun()
 
@@ -856,8 +868,19 @@ def _render_detalhe_territorio(titulo: str, dff_sub: pd.DataFrame, key_prefix: s
         st.info("Nenhum processo encontrado para esta localidade nos filtros atuais.")
         return
 
-    col_t_lbl = "grupos" if st.session_state.modo_tipo == "Agrupado" else "objetos"
-    pares_sub = contar_lista(dff_sub, col_t_lbl)
+    if drill_g:
+        pares_sub = contar_lista(
+            pd.DataFrame({"objetos": dff_sub["objetos"].apply(lambda xs: [o for o in xs if grupo_objeto(o) == drill_g])}),
+            "objetos",
+        )
+        pares_sub = [(k, v) for k, v in pares_sub if k]
+        st.caption(f"Subcategorias de **{drill_g}** nesta localidade")
+    else:
+        col_t_lbl = "grupos" if st.session_state.modo_tipo == "Agrupado" else "objetos"
+        pares_sub = contar_lista(dff_sub, col_t_lbl)
+        if st.session_state.modo_tipo == "Agrupado" and any(k == "03 – Cirurgias (todas)" for k, _ in pares_sub):
+            st.caption('Clique na barra **"03 – Cirurgias (todas)"** (ou no botão abaixo) para destrinchar as especialidades cirúrgicas')
+
     c_g, c_tab = st.columns([1.4, 1])
     with c_g:
         top_sub = pares_sub[:12]
@@ -867,14 +890,37 @@ def _render_detalhe_territorio(titulo: str, dff_sub: pd.DataFrame, key_prefix: s
             fig_sub = go.Figure(go.Bar(x=xv, y=yl, orientation="h", marker_color="#13a77a", text=xv, textposition="outside"))
             fig_sub.update_layout(height=340, margin=dict(l=10, r=30, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
             fig_sub.update_xaxes(gridcolor="#eef2f6")
-            st.plotly_chart(fig_sub, width="stretch", key=f"{key_prefix}_bar")
+            ev_sub = st.plotly_chart(
+                fig_sub,
+                width="stretch",
+                on_select="rerun",
+                selection_mode="points",
+                key=f"{key_prefix}_bar_{st.session_state.det_drill_ver}",
+            )
+            if (
+                not drill_g
+                and st.session_state.modo_tipo == "Agrupado"
+                and ev_sub
+                and ev_sub.selection
+                and ev_sub.selection.get("points")
+            ):
+                clicado_sub = ev_sub.selection["points"][0].get("y", "")
+                if clicado_sub == "03 – Cirurgias (todas)":
+                    st.session_state.det_drill_grupo = clicado_sub
+                    st.session_state.det_drill_ver += 1
+                    st.rerun()
     with c_tab:
         tot = sum(v for _, v in pares_sub) or 1
         df_sub_t = pd.DataFrame(
             [(k, v, f"{v / tot * 100:.1f}%".replace(".", ",")) for k, v in pares_sub],
-            columns=["Tipo de demanda", "Processos", "%"],
+            columns=["Tipo de demanda" if not drill_g else "Subcategoria", "Processos", "%"],
         )
         st.dataframe(df_sub_t, width="stretch", hide_index=True, height=220)
+        if not drill_g and st.session_state.modo_tipo == "Agrupado" and any(k == "03 – Cirurgias (todas)" for k, _ in pares_sub):
+            if st.button("🔍 Detalhar subcategorias de Cirurgias", key=f"{key_prefix}_btn_cir", width="stretch"):
+                st.session_state.det_drill_grupo = "03 – Cirurgias (todas)"
+                st.session_state.det_drill_ver += 1
+                st.rerun()
         set_sub = contar_lista(dff_sub, "setores")[:5]
         if set_sub:
             st.caption("Principais setores: " + " · ".join(f"**{k}** ({fmt(v)})" for k, v in set_sub))
@@ -1019,6 +1065,7 @@ try:
                     f_clic = next((f for f, mset in REGIOES_FEDERAIS.items() if nn_loc in mset), "")
                     if f_clic and f_clic != st.session_state.forum_sel:
                         st.session_state.forum_sel = f_clic
+                        st.session_state.det_drill_grupo = ""
                         st.rerun()
 
         with col_rank:
@@ -1106,6 +1153,7 @@ try:
                 nome_clic = mun_nomes.get(loc, "")
                 if nome_clic and nome_clic != st.session_state.mun_sel:
                     st.session_state.mun_sel = nome_clic
+                    st.session_state.det_drill_grupo = ""
                     st.session_state.mapa_sel_ver += 1
                     st.rerun()
 
@@ -1119,9 +1167,11 @@ try:
             esc_mun = st.selectbox("Detalhar município", opts_mun, index=idx_mun, key=f"sel_mun_{st.session_state.mapa_sel_ver}")
             if esc_mun != "Clique no mapa ou selecione…" and esc_mun != st.session_state.mun_sel:
                 st.session_state.mun_sel = esc_mun
+                st.session_state.det_drill_grupo = ""
                 st.rerun()
             elif esc_mun == "Clique no mapa ou selecione…" and st.session_state.mun_sel and st.session_state.mun_sel in opts_mun:
                 st.session_state.mun_sel = ""
+                st.session_state.det_drill_grupo = ""
                 st.rerun()
             st.markdown("**Top 10 municípios**")
             df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
@@ -1162,6 +1212,7 @@ if cod_sel:
         st.session_state.filtro_cod_escopo = ""
         st.session_state.mun_sel = ""
         st.session_state.forum_sel = ""
+        st.session_state.det_drill_grupo = ""
         st.session_state.nm_df_ver += 1
         st.session_state.mapa_sel_ver += 1
         st.rerun()
