@@ -542,6 +542,12 @@ if "filtro_cod_escopo" not in st.session_state:
     st.session_state.filtro_cod_escopo = ""
 if "nm_df_ver" not in st.session_state:
     st.session_state.nm_df_ver = 0
+if "mun_sel" not in st.session_state:
+    st.session_state.mun_sel = ""
+if "forum_sel" not in st.session_state:
+    st.session_state.forum_sel = ""
+if "mapa_sel_ver" not in st.session_state:
+    st.session_state.mapa_sel_ver = 0
 for _k in ("f_setor", "f_tipo"):
     _pk = f"_pending_{_k}"
     if _pk in st.session_state:
@@ -630,7 +636,10 @@ with st.sidebar:
         st.session_state.ver_todos_tipos = False
         st.session_state.filtro_cod_nao_mapeado = ""
         st.session_state.filtro_cod_escopo = ""
+        st.session_state.mun_sel = ""
+        st.session_state.forum_sel = ""
         st.session_state.nm_df_ver += 1
+        st.session_state.mapa_sel_ver += 1
         st.rerun()
 
 # Aplica filtros
@@ -833,6 +842,44 @@ with col_reu:
     fig_r.update_layout(height=320, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
     st.plotly_chart(fig_r, width='stretch')
 
+def _render_detalhe_territorio(titulo: str, dff_sub: pd.DataFrame, key_prefix: str) -> None:
+    """Exibe os tipos de demanda e setores mais frequentes para o município/região selecionado."""
+    c_tit, c_btn = st.columns([4.5, 1.3], vertical_alignment="center")
+    c_tit.markdown(f"#### {titulo} · `{fmt(len(dff_sub))}` processos")
+    if c_btn.button("✕ Fechar detalhe", key=f"{key_prefix}_fechar", width="stretch"):
+        st.session_state.mun_sel = ""
+        st.session_state.forum_sel = ""
+        st.session_state.mapa_sel_ver += 1
+        st.rerun()
+
+    if dff_sub.empty:
+        st.info("Nenhum processo encontrado para esta localidade nos filtros atuais.")
+        return
+
+    col_t_lbl = "grupos" if st.session_state.modo_tipo == "Agrupado" else "objetos"
+    pares_sub = contar_lista(dff_sub, col_t_lbl)
+    c_g, c_tab = st.columns([1.4, 1])
+    with c_g:
+        top_sub = pares_sub[:12]
+        if top_sub:
+            yl = [p[0] for p in reversed(top_sub)]
+            xv = [p[1] for p in reversed(top_sub)]
+            fig_sub = go.Figure(go.Bar(x=xv, y=yl, orientation="h", marker_color="#13a77a", text=xv, textposition="outside"))
+            fig_sub.update_layout(height=340, margin=dict(l=10, r=30, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            fig_sub.update_xaxes(gridcolor="#eef2f6")
+            st.plotly_chart(fig_sub, width="stretch", key=f"{key_prefix}_bar")
+    with c_tab:
+        tot = sum(v for _, v in pares_sub) or 1
+        df_sub_t = pd.DataFrame(
+            [(k, v, f"{v / tot * 100:.1f}%".replace(".", ",")) for k, v in pares_sub],
+            columns=["Tipo de demanda", "Processos", "%"],
+        )
+        st.dataframe(df_sub_t, width="stretch", hide_index=True, height=220)
+        set_sub = contar_lista(dff_sub, "setores")[:5]
+        if set_sub:
+            st.caption("Principais setores: " + " · ".join(f"**{k}** ({fmt(v)})" for k, v in set_sub))
+
+
 def _render_nao_mapeados(nao_mapeados: Counter[str], titulo: str, key: str, escopo: str) -> None:
     if not nao_mapeados:
         return
@@ -958,7 +1005,21 @@ try:
                 paper_bgcolor="rgba(0,0,0,0)",
                 legend=dict(orientation="h", y=-0.04, font=dict(size=11)),
             )
-            st.plotly_chart(fig_map, width='stretch')
+            ev_fed = st.plotly_chart(
+                fig_map,
+                width='stretch',
+                on_select="rerun",
+                selection_mode="points",
+                key=f"chart_mapa_fed_{st.session_state.mapa_sel_ver}",
+            )
+            if ev_fed and ev_fed.selection and ev_fed.selection.get("points"):
+                loc = str(ev_fed.selection["points"][0].get("location", ""))
+                if loc in mun_nomes:
+                    nn_loc = norm(mun_nomes[loc])
+                    f_clic = next((f for f, mset in REGIOES_FEDERAIS.items() if nn_loc in mset), "")
+                    if f_clic and f_clic != st.session_state.forum_sel:
+                        st.session_state.forum_sel = f_clic
+                        st.rerun()
 
         with col_rank:
             st.metric("⚖️ Processos Federais", fmt(len(dff_fed)), f"{(len(dff_fed) / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None)
@@ -969,6 +1030,11 @@ try:
             df_rank = pd.DataFrame(rank_f, columns=["Região / Fórum", "Processos"])
             st.dataframe(df_rank, width='stretch', hide_index=True)
             _render_nao_mapeados(nao_mapeados, "Códigos federais não mapeados", "nm_fed", "federal")
+
+        if st.session_state.forum_sel:
+            fsel = st.session_state.forum_sel
+            dff_f_sub = dff_fed[dff_fed["cod_comarca"].apply(lambda c: resolver_forum_federal(cod_map.get(c, "")) == fsel)]
+            _render_detalhe_territorio(f"⚖️ Tipos de demanda em {fsel}", dff_f_sub, "det_fed")
     else:
         qtd_plantao = 0
         dff_est = dff[~dff["eh_federal"]]
@@ -1028,19 +1094,51 @@ try:
             )
             fig_map.update_geos(fitbounds="locations", visible=False)
             fig_map.update_layout(height=480, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig_map, width='stretch')
+            ev_est = st.plotly_chart(
+                fig_map,
+                width='stretch',
+                on_select="rerun",
+                selection_mode="points",
+                key=f"chart_mapa_est_{st.session_state.mapa_sel_ver}",
+            )
+            if ev_est and ev_est.selection and ev_est.selection.get("points"):
+                loc = str(ev_est.selection["points"][0].get("location", ""))
+                nome_clic = mun_nomes.get(loc, "")
+                if nome_clic and nome_clic != st.session_state.mun_sel:
+                    st.session_state.mun_sel = nome_clic
+                    st.session_state.mapa_sel_ver += 1
+                    st.rerun()
 
         with col_rank:
             if cod_map:
                 pct_pl = f"{(qtd_plantao / len(dff) * 100):.1f}% dos exibidos".replace(".", ",") if len(dff) else None
-                st.metric("⚖️ Plantão Judiciário (5300)", fmt(qtd_plantao), pct_pl)
-            st.markdown("**Top 10 municípios**")
+                st.metric("⚖️ Plantão Judiciário", fmt(qtd_plantao), pct_pl)
             rank = sorted(((mun_nomes[i], v) for i, v in mun_vals.items() if v > 0), key=lambda x: x[1], reverse=True)
+            opts_mun = ["Clique no mapa ou selecione…"] + [m for m, _ in rank]
+            idx_mun = opts_mun.index(st.session_state.mun_sel) if st.session_state.mun_sel in opts_mun else 0
+            esc_mun = st.selectbox("Detalhar município", opts_mun, index=idx_mun, key=f"sel_mun_{st.session_state.mapa_sel_ver}")
+            if esc_mun != "Clique no mapa ou selecione…" and esc_mun != st.session_state.mun_sel:
+                st.session_state.mun_sel = esc_mun
+                st.rerun()
+            elif esc_mun == "Clique no mapa ou selecione…" and st.session_state.mun_sel and st.session_state.mun_sel in opts_mun:
+                st.session_state.mun_sel = ""
+                st.rerun()
+            st.markdown("**Top 10 municípios**")
             df_rank = pd.DataFrame(rank[:10], columns=["Município", "Demandas"])
             st.dataframe(df_rank, width='stretch', hide_index=True)
             total_mapa = sum(v for _, v in rank)
             st.caption(f"{len(rank)} de {len(mun_nomes)} municípios com demandas · {fmt(total_mapa)} no mapa")
             _render_nao_mapeados(nao_mapeados, "Códigos estaduais não mapeados", "nm_est", "estadual")
+
+        if st.session_state.mun_sel:
+            msel_norm = norm(st.session_state.mun_sel)
+            if tem_municipio:
+                dff_m_sub = dff_est[dff_est["mun"].apply(lambda m: norm(m) == msel_norm)]
+            elif cod_map:
+                dff_m_sub = dff_est[dff_est["cod_comarca"].apply(lambda c: norm(cod_map.get(c, "")) == msel_norm)]
+            else:
+                dff_m_sub = dff_est.iloc[0:0]
+            _render_detalhe_territorio(f"📍 Tipos de demanda em {st.session_state.mun_sel}", dff_m_sub, "det_est")
 except Exception as e:
     st.info(f"Não foi possível carregar a malha municipal do IBGE ({e}).")
 
@@ -1062,7 +1160,10 @@ if cod_sel:
     if c_clr.button("✕ Limpar filtro de código", width="stretch"):
         st.session_state.filtro_cod_nao_mapeado = ""
         st.session_state.filtro_cod_escopo = ""
+        st.session_state.mun_sel = ""
+        st.session_state.forum_sel = ""
         st.session_state.nm_df_ver += 1
+        st.session_state.mapa_sel_ver += 1
         st.rerun()
 
 dff_ord = dff_reg.sort_values(by="aut", ascending=False, na_position="last")
