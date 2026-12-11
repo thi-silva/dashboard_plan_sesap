@@ -14,7 +14,7 @@ import re
 import time
 import unicodedata
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -30,6 +30,13 @@ CSV_LOCAL = BASE / "data" / "geral.csv"
 CSV_COD_MUNICIPIOS = BASE / "data" / "cod_municipios.csv"
 MASCOTE_FILE = BASE / "assets" / "mascote.png"
 FAVICON_FILE = BASE / "assets" / "favicon.png"
+DEV_FOTO_FILE = BASE / "assets" / "dev_thiago.jpg"
+LOGO_CDJ_FILE = BASE / "assets" / "logo_cdj.jpg"
+FUSO_RN = timezone(timedelta(hours=-3))  # Horário oficial de Natal/RN (UTC-3)
+
+
+def agora_rn() -> datetime:
+    return datetime.now(FUSO_RN)
 
 CONFIG_PADRAO = {
     "spreadsheet_id": "195Fy7iX79yqFIp1gGdLBQQmJv-s6Q-govg1o2Kp6Ysw",
@@ -132,6 +139,20 @@ st.markdown(
       }
       .sesap-header h1 {margin: 0; font-size: 1.5rem; font-weight: 700;}
       .sesap-header p {margin: 4px 0 0; opacity: 0.88; font-size: 0.88rem;}
+      .dev-card {
+        background: #ffffff; border: 1px solid #e3e9f0; border-radius: 10px;
+        padding: 10px 18px; margin-bottom: 16px;
+        display: flex; align-items: center; justify-content: space-between; gap: 16px;
+        flex-wrap: wrap; box-shadow: 0 1px 3px rgba(16,40,70,.04);
+      }
+      .dev-left { display: flex; align-items: center; gap: 14px; }
+      .dev-avatar {
+        width: 48px; height: 48px; border-radius: 50%; object-fit: cover;
+        border: 2px solid #0b5cad; flex-shrink: 0; background: #fff;
+      }
+      .dev-info { font-size: 0.84rem; color: #334155; line-height: 1.45; }
+      .dev-info b { color: #0f172a; }
+      .dev-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.4px; color: #64748b; font-weight: 600; }
       div[data-testid="stMetric"] {
         background: #fff; border: 1px solid #e3e9f0; border-left: 4px solid #0b5cad;
         border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(16,40,70,.05);
@@ -172,7 +193,7 @@ def parse_data(s: str) -> pd.Timestamp | None:
         dt = pd.Timestamp(year=int(m[3]), month=int(m[2]), day=int(m[1]))
     except ValueError:
         return None
-    hoje = pd.Timestamp.now().normalize() + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+    hoje = pd.Timestamp(agora_rn().date()) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
     return dt if (dt.year >= 2010 and dt <= hoje) else None
 
 
@@ -343,7 +364,7 @@ def carregar_dados_brutos() -> dict:
         "municipios": municipios,
         "cod_municipios": cod_municipios,
         "origem_fonte": origem_fonte,
-        "atualizado_em": datetime.now().strftime("%d/%m/%Y, %H:%M:%S"),
+        "atualizado_em": agora_rn().strftime("%d/%m/%Y, %H:%M:%S (Natal/RN)"),
         "tempo_seg": round(time.time() - inicio, 2),
     }
 
@@ -594,6 +615,30 @@ with c_btn:
         st.cache_data.clear()
         st.rerun()
 
+foto_html = ""
+if DEV_FOTO_FILE.exists():
+    b64_f = base64.b64encode(DEV_FOTO_FILE.read_bytes()).decode("ascii")
+    foto_html = f'<img class="dev-avatar" src="data:image/jpeg;base64,{b64_f}" alt="Thiago Augusto Pereira da Silva">'
+logo_html = ""
+if LOGO_CDJ_FILE.exists():
+    b64_l = base64.b64encode(LOGO_CDJ_FILE.read_bytes()).decode("ascii")
+    logo_html = f'<img class="dev-avatar" src="data:image/jpeg;base64,{b64_l}" alt="Central de Demandas Judiciais - SESAP/RN">'
+st.markdown(
+    f"""
+    <div class="dev-card">
+      <div class="dev-left">
+        {foto_html}
+        <div class="dev-info">
+          <div class="dev-label">Plataforma desenvolvida por</div>
+          <div><b>Servidor:</b> Thiago Augusto Pereira da Silva &nbsp;·&nbsp; <b>Matrícula:</b> 229.392-7 &nbsp;·&nbsp; <b>Setor:</b> Central de Demandas Judiciais</div>
+        </div>
+      </div>
+      {logo_html}
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
 # ------------------------------------------------------------------ filtros (sidebar)
 with st.sidebar:
     st.header("Filtros")
@@ -616,7 +661,7 @@ with st.sidebar:
         f_origem = ""
 
     periodo = st.radio("Período rápido", ["Tudo", "30 dias", "90 dias", "Ano atual", "Personalizado"], horizontal=True, key="f_periodo")
-    hoje = datetime.now().date()
+    hoje = agora_rn().date()
     f_ini, f_fim = None, None
     if periodo == "30 dias":
         f_ini, f_fim = hoje - timedelta(days=30), hoje
@@ -675,7 +720,7 @@ total_filt = len(dff)
 setores_cnt = contar_lista(dff, "setores")
 tipos_cnt = contar_lista(dff, "objetos")
 
-agora = pd.Timestamp.now()
+agora = pd.Timestamp(agora_rn().replace(tzinfo=None))
 d30 = agora - pd.Timedelta(days=30)
 d60 = agora - pd.Timedelta(days=60)
 u30 = int((dff["aut"].notna() & (dff["aut"] >= d30) & (dff["aut"] <= agora)).sum())
