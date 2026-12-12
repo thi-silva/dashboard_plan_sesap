@@ -660,13 +660,30 @@ with st.sidebar:
     if f_origem == "Todos":
         f_origem = ""
 
-    periodo = st.radio("Período rápido", ["Tudo", "30 dias", "90 dias", "Ano atual", "Personalizado"], horizontal=True, key="f_periodo")
+    periodo = st.radio("Período rápido", ["Tudo", "30 dias", "90 dias", "Quadrimestre", "Ano atual", "Personalizado"], horizontal=True, key="f_periodo")
     hoje = agora_rn().date()
     f_ini, f_fim = None, None
     if periodo == "30 dias":
         f_ini, f_fim = hoje - timedelta(days=30), hoje
     elif periodo == "90 dias":
         f_ini, f_fim = hoje - timedelta(days=90), hoje
+    elif periodo == "Quadrimestre":
+        anos_disp = sorted({int(y) for y in df["aut"].dropna().dt.year.unique()} | {hoje.year}, reverse=True)
+        quad_opts = [
+            "1º Quadrimestre (Jan–Abr)",
+            "2º Quadrimestre (Mai–Ago)",
+            "3º Quadrimestre (Set–Dez)",
+        ]
+        quad_atual_idx = (hoje.month - 1) // 4
+        c1, c2 = st.columns(2)
+        quad_sel = c1.selectbox("Quadrimestre", quad_opts, index=quad_atual_idx, key="f_quad_num")
+        ano_sel = c2.selectbox("Ano", anos_disp, index=anos_disp.index(hoje.year), key="f_quad_ano")
+        if quad_sel.startswith("1º"):
+            f_ini, f_fim = hoje.replace(year=ano_sel, month=1, day=1), hoje.replace(year=ano_sel, month=4, day=30)
+        elif quad_sel.startswith("2º"):
+            f_ini, f_fim = hoje.replace(year=ano_sel, month=5, day=1), hoje.replace(year=ano_sel, month=8, day=31)
+        else:
+            f_ini, f_fim = hoje.replace(year=ano_sel, month=9, day=1), hoje.replace(year=ano_sel, month=12, day=31)
     elif periodo == "Ano atual":
         f_ini, f_fim = hoje.replace(month=1, day=1), hoje
     elif periodo == "Personalizado":
@@ -677,10 +694,9 @@ with st.sidebar:
     f_busca = st.text_input("Buscar (nº processo, SEI, observações…)", key="f_busca")
 
     if st.button("Limpar filtros", width='stretch'):
-        for k in ["f_setor", "f_tipo", "f_reu", "f_origem", "f_busca"]:
+        for k in ["f_setor", "f_tipo", "f_reu", "f_origem", "f_busca", "f_periodo", "f_quad_num", "f_quad_ano"]:
             if k in st.session_state:
                 del st.session_state[k]
-        st.session_state["f_periodo"] = "Tudo"
         st.session_state.drill_grupo = ""
         st.session_state.ver_todos_tipos = False
         st.session_state.filtro_cod_nao_mapeado = ""
